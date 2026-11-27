@@ -77,7 +77,7 @@ public final class BuilderManager {
     }
 
     private static void discover(ServerWorld world) {
-        List<VillagerEntity> found = world.getEntitiesByType(EntityType.VILLAGER,
+        List<? extends VillagerEntity> found = world.getEntitiesByType(EntityType.VILLAGER,
                 e -> e.isAlive() && e.getVillagerData().getProfession() == ModContent.BUILDER);
         Set<UUID> seen = new HashSet<>();
         for (VillagerEntity v : found) {
