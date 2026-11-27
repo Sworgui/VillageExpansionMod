@@ -1,0 +1,86 @@
+package dev.villageexpansion;
+
+import com.google.common.collect.ImmutableSet;
+import dev.villageexpansion.config.ModConfig;
+import java.lang.reflect.Constructor;
+import java.util.function.Predicate;
+import net.fabricmc.fabric.api.itemgroup.v1.ItemGroupEvents;
+import net.fabricmc.fabric.api.object.builder.v1.world.poi.PointOfInterestHelper;
+import net.minecraft.block.AbstractBlock;
+import net.minecraft.block.Block;
+import net.minecraft.block.Blocks;
+import net.minecraft.item.BlockItem;
+import net.minecraft.item.Item;
+import net.minecraft.item.ItemGroups;
+import net.minecraft.registry.Registries;
+import net.minecraft.registry.Registry;
+import net.minecraft.registry.RegistryKey;
+import net.minecraft.registry.RegistryKeys;
+import net.minecraft.registry.entry.RegistryEntry;
+import net.minecraft.sound.SoundEvents;
+import net.minecraft.util.Identifier;
+import net.minecraft.village.VillagerProfession;
+import net.minecraft.world.poi.PointOfInterestType;
+
+/** Bloco/item da Mesa do Construtor, POI e a profissão visual "Construtor". */
+public final class ModContent {
+    private ModContent() {
+    }
+
+    public static final String MOD_ID = "villageexpansion";
+
+    public static Block BUILDERS_TABLE;
+    public static Item BUILDERS_TABLE_ITEM;
+    public static RegistryKey<PointOfInterestType> BUILDER_POI;
+    /** Pode ser null se a criação da profissão falhar (o mod então apenas não registra o construtor). */
+    public static VillagerProfession BUILDER;
+
+    public static Identifier id(String path) {
+        return Identifier.of(MOD_ID, path);
+    }
+
+    public static void register() {
+        Identifier tableId = id("builders_table");
+        BUILDERS_TABLE = Registry.register(Registries.BLOCK, tableId,
+                new Block(AbstractBlock.Settings.copy(Blocks.CRAFTING_TABLE)));
+        BUILDERS_TABLE_ITEM = Registry.register(Registries.ITEM, tableId,
+                new BlockItem(BUILDERS_TABLE, new Item.Settings()));
+        ItemGroupEvents.modifyEntriesEvent(ItemGroups.FUNCTIONAL)
+                .register(entries -> entries.add(BUILDERS_TABLE_ITEM));
+
+        Identifier builderId = id("builder");
+        BUILDER_POI = RegistryKey.of(RegistryKeys.POINT_OF_INTEREST_TYPE, builderId);
+        PointOfInterestHelper.register(builderId, 1, 1, BUILDERS_TABLE);
+
+        BUILDER = createProfession(builderId);
+        if (BUILDER != null) {
+            Registry.register(Registries.VILLAGER_PROFESSION, builderId, BUILDER);
+        }
+    }
+
+    /**
+     * O construtor de VillagerProfession é privado em algumas versões do Yarn; usamos reflexão
+     * (procura o construtor de 6 parâmetros que começa por String) para independer de nomes mapeados.
+     */
+    private static VillagerProfession createProfession(Identifier id) {
+        try {
+            Predicate<RegistryEntry<PointOfInterestType>> poi = entry -> entry.matchesKey(BUILDER_POI);
+            Constructor<?> ctor = null;
+            for (Constructor<?> c : VillagerProfession.class.getDeclaredConstructors()) {
+                if (c.getParameterCount() == 6 && c.getParameterTypes()[0] == String.class) {
+                    ctor = c;
+                    break;
+                }
+            }
+            if (ctor == null) {
+                throw new IllegalStateException("construtor de VillagerProfession não encontrado");
+            }
+            ctor.setAccessible(true);
+            return (VillagerProfession) ctor.newInstance(id.getPath(), poi, poi,
+                    ImmutableSet.<Item>of(), ImmutableSet.<Block>of(), SoundEvents.ENTITY_VILLAGER_WORK_MASON);
+        } catch (Throwable t) {
+            ModConfig.LOG.error("Não foi possível registrar a profissão Construtor", t);
+            return null;
+        }
+    }
+}

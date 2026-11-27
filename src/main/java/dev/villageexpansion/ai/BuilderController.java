@@ -1,0 +1,1568 @@
+package dev.villageexpansion.ai;
+
+import dev.villageexpansion.config.ModConfig;
+import dev.villageexpansion.core.BiomePalette;
+import dev.villageexpansion.core.BuilderState;
+import dev.villageexpansion.core.GatherInfo;
+import dev.villageexpansion.core.Plan;
+import dev.villageexpansion.core.PlanStep;
+import dev.villageexpansion.core.RecipePlanner;
+import dev.villageexpansion.core.RepeatTracker;
+import dev.villageexpansion.core.Station;
+import dev.villageexpansion.core.StuckDetector;
+import dev.villageexpansion.core.ToolFamily;
+import dev.villageexpansion.core.ToolRules;
+import dev.villageexpansion.world.BuilderRecord;
+import dev.villageexpansion.world.BuilderSavedData;
+import dev.villageexpansion.world.Project;
+import dev.villageexpansion.world.VillageRecord;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.Deque;
+import java.util.EnumSet;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import net.minecraft.block.Block;
+import net.minecraft.block.BlockState;
+import net.minecraft.block.Blocks;
+import net.minecraft.block.ShapeContext;
+import net.minecraft.entity.EquipmentSlot;
+import net.minecraft.entity.ai.brain.Activity;
+import net.minecraft.entity.ai.brain.MemoryModuleType;
+import net.minecraft.entity.passive.SheepEntity;
+import net.minecraft.entity.passive.VillagerEntity;
+import net.minecraft.item.Item;
+import net.minecraft.item.ItemStack;
+import net.minecraft.registry.Registries;
+import net.minecraft.server.world.ServerWorld;
+import net.minecraft.sound.SoundCategory;
+import net.minecraft.text.Text;
+import net.minecraft.util.DyeColor;
+import net.minecraft.util.Hand;
+import net.minecraft.util.Identifier;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Box;
+import net.minecraft.util.math.Direction;
+import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.poi.PointOfInterestStorage;
+import net.minecraft.world.poi.PointOfInterestTypes;
+
+/**
+ * Cérebro do Villager Construtor. Estados explícitos, tarefas com timeout (via detector de travamento),
+ * planejamento só quando falta material, e navegação cooperativa com o Brain vanilla.
+ */
+public final class BuilderController {
+    enum Result { RUNNING, DONE, FAILED }
+
+    abstract class Task {
+        boolean started;
+
+        abstract BuilderState state();
+
+        void start() {
+        }
+
+        abstract Result tick();
+
+        void abort() {
+        }
+    }
+
+    final ServerWorld world;
+    final VillagerEntity v;
+    final BuilderSavedData data;
+    final BuilderRecord rec;
+    final Nav nav = new Nav();
+    private final StuckDetector stuck = new StuckDetector();
+    private final RepeatTracker repeat = new RepeatTracker();
+    private final Deque<Task> tasks = new ArrayDeque<>();
+
+    BuilderState state = BuilderState.IDLE;
+    String goalText = "-";
+    String targetText = "-";
+    String waitReason = "";
+    String lastError = "";
+    String progressText = "";
+    Project project;
+    Blueprint bp;
+    private long nextDecision;
+    private long progressCounter;
+    private int recoveries;
+    private long recoverUntil;
+    private long lastLeaseRenew;
+    private String lastPlanItem;
+    private String lackItem;
+    private int unavailable;
+    private boolean elevated;
+    private final Map<String, Long> infeasibleUntil = new HashMap<>();
+    private final Map<String, Integer> infeasibleCount = new HashMap<>();
+    private Set<Station> stationCache;
+    private long stationScanAt = -1000;
+    private Set<String> professionCache;
+    private long professionScanAt = -1000;
+    private String lastLabel = "";
+    private long lastLabelTick;
+    private boolean labelOn;
+
+    public BuilderController(ServerWorld world, VillagerEntity v) {
+        this.world = world;
+        this.v = v;
+        this.data = BuilderSavedData.get(world);
+        this.rec = data.builder(v.getUuid());
+        this.lastError = rec.lastError;
+        stuck.reset(world.getTime());
+    }
+
+    // ------------------------------------------------------------------ utilitários públicos
+
+    public String describe() {
+        return v.getUuid().toString().substring(0, 8) + " [" + state + "] " + label()
+                + (project != null ? " | projeto " + project.kind + " " + project.done.cardinality() + "/"
+                + (bp != null ? bp.size() : "?") : "");
+    }
+
+    public void hardReset() {
+        for (Task t : tasks) {
+            t.abort();
+        }
+        tasks.clear();
+        nav.release();
+        releaseProject();
+        state = BuilderState.IDLE;
+        nextDecision = 0;
+        lastError = "";
+    }
+
+    public void dispose() {
+        for (Task t : tasks) {
+            t.abort();
+        }
+        tasks.clear();
+        BuilderManager.leases(world).releaseAll(v.getUuid());
+        nav.release();
+        clearLabel();
+    }
+
+    void progress() {
+        progressCounter++;
+    }
+
+    void setState(BuilderState s) {
+        if (state != s) {
+            if (ModConfig.verbose) {
+                ModConfig.LOG.info("[{}] {} -> {}", v.getUuid().toString().substring(0, 8), state, s);
+            }
+            state = s;
+        }
+    }
+
+    // ------------------------------------------------------------------ tick
+
+    public void tick() {
+        long now = world.getTime();
+        if (yielding()) {
+            nav.release();
+            stuck.reset(now);
+            return;
+        }
+        if (v.getExperience() < 1) {
+            v.setExperience(1); // impede perder a profissão por falta de estação
+        }
+        v.getBrain().forget(MemoryModuleType.JOB_SITE);
+        v.getBrain().forget(MemoryModuleType.POTENTIAL_JOB_SITE);
+
+        if (!BuilderManager.INDEX.ready()) {
+            idle("indexando receitas");
+            nav.drive(v, ModConfig.walkSpeed);
+            updateLabel(now);
+            return;
+        }
+        if (state == BuilderState.RECOVERING) {
+            if (now >= recoverUntil) {
+                state = BuilderState.IDLE;
+                nav.clear();
+            }
+        } else if (state != BuilderState.IDLE && state != BuilderState.COMPLETED) {
+            stuck.observe(now, v.getX(), v.getY(), v.getZ(), progressCounter);
+            if (stuck.isStuck(now, Math.max(200, state.timeout()))) {
+                recover("sem progresso em " + state);
+            }
+        } else {
+            stuck.reset(now);
+        }
+        if (state != BuilderState.RECOVERING) {
+            if (tasks.isEmpty()) {
+                if (now >= nextDecision) {
+                    decide(now);
+                }
+            } else {
+                runTask(now);
+            }
+        }
+        renewLease(now);
+        nav.drive(v, ModConfig.walkSpeed);
+        updateLabel(now);
+    }
+
+    private boolean yielding() {
+        if (v.isSleeping() || v.hasCustomer()) {
+            return true;
+        }
+        Optional<Activity> a = v.getBrain().getFirstPossibleNonCoreActivity();
+        if (a.isPresent()) {
+            Activity x = a.get();
+            return x == Activity.REST || x == Activity.PANIC || x == Activity.HIDE
+                    || x == Activity.PRE_RAID || x == Activity.RAID || x == Activity.MEET;
+        }
+        return false;
+    }
+
+    private void runTask(long now) {
+        Task t = tasks.peek();
+        if (!t.started) {
+            t.started = true;
+            t.start();
+        }
+        Result r = t.tick();
+        if (r == Result.DONE) {
+            tasks.poll();
+            repeat.reset();
+            recoveries = 0;
+            progress();
+        } else if (r == Result.FAILED) {
+            onTaskFailed(t, now);
+        }
+    }
+
+    private void onTaskFailed(Task t, long now) {
+        String why = lastError;
+        t.abort();
+        tasks.poll();
+        for (Task o : tasks) {
+            o.abort();
+        }
+        tasks.clear();
+        nav.clear();
+        rec.lastError = why;
+        if (ModConfig.verbose) {
+            ModConfig.LOG.info("[{}] tarefa falhou: {}", v.getUuid().toString().substring(0, 8), why);
+        }
+        int n = repeat.hit(why);
+        if (n >= 4 && lastPlanItem != null) {
+            markInfeasible(lastPlanItem, "falha repetida: " + why);
+            repeat.reset();
+        }
+        nextDecision = now + 10L * n;
+        setState(BuilderState.IDLE);
+        waitReason = why;
+    }
+
+    void recover(String reason) {
+        long now = world.getTime();
+        lastError = reason;
+        rec.lastError = reason;
+        ModConfig.LOG.info("[{}] recuperando: {}", v.getUuid().toString().substring(0, 8), reason);
+        for (Task t : tasks) {
+            t.abort();
+        }
+        tasks.clear();
+        nav.clear();
+        recoveries++;
+        if (recoveries >= 4 && project != null) {
+            project.cooldownUntil = now + 3000;
+            releaseProject();
+            recoveries = 0;
+        }
+        setState(BuilderState.RECOVERING);
+        recoverUntil = now + 40;
+        nextDecision = now + 40;
+        stuck.reset(now);
+        BlockPos near = v.getBlockPos().add(world.random.nextInt(9) - 4, 0, world.random.nextInt(9) - 4);
+        for (int dy = 2; dy >= -2; dy--) {
+            BlockPos c = near.add(0, dy, 0);
+            if (Stand.standable(world, c)) {
+                nav.go(c, 1.5, now);
+                break;
+            }
+        }
+    }
+
+    private void idle(String reason) {
+        setState(BuilderState.IDLE);
+        waitReason = reason;
+    }
+
+    // ------------------------------------------------------------------ decisão
+
+    private void decide(long now) {
+        if (recoverTempStation()) {
+            nextDecision = now + 5;
+            return;
+        }
+        VillageRecord vil = villageFor();
+        Project p = currentProject(vil, now);
+        if (p == null) {
+            if (!queueNewWork(vil, now)) {
+                idle("nenhuma construção necessária");
+                nextDecision = now + 100;
+            }
+            return;
+        }
+        project = p;
+        bp = Blueprint.forProject(world, p);
+        if (bp == null) {
+            lastError = "template inválido: " + p.templateId;
+            p.status = Project.Status.ABANDONED;
+            releaseProject();
+            data.markDirty();
+            nextDecision = now + 20;
+            return;
+        }
+        refreshPalette();
+        if (p.status == Project.Status.PLANNED) {
+            p.status = Project.Status.BUILDING;
+            data.markDirty();
+        }
+        if (p.finished(bp.size())) {
+            completeProject(now);
+            return;
+        }
+        goalText = p.kind == Project.Kind.BELL ? "sino da vila" : "casa";
+        tasks.add(new PlaceTask());
+    }
+
+    /** Migra a paleta de um projeto salvo quando o bioma do terreno definitivo indica outra madeira. */
+    private void refreshPalette() {
+        if (project.kind != Project.Kind.HOUSE) {
+            return;
+        }
+        BiomePalette.Entry pal = BiomeResolver.palette(world, project.origin);
+        if (!Objects.equals(pal.wood(), project.wood)) {
+            ModConfig.LOG.info("Migrando paleta do projeto {}: {} -> {}", project.id, project.wood, pal.wood());
+            project.wood = pal.wood();
+            project.biome = BiomeResolver.biomeId(world, project.origin);
+            bp = Blueprint.forProject(world, project);
+            data.markDirty();
+        }
+    }
+
+    private VillageRecord villageFor() {
+        VillageRecord vr = data.village(rec.villageId);
+        if (vr != null) {
+            return vr;
+        }
+        BlockPos p = v.getBlockPos();
+        for (VillageRecord o : data.villages()) {
+            if (o.center.isWithinDistance(p, ModConfig.maxVillageRadius * 1.5)) {
+                rec.villageId = o.id;
+                data.markDirty();
+                return o;
+            }
+        }
+        BlockPos bell = findVanillaBell(p);
+        VillageRecord n = new VillageRecord(UUID.randomUUID(), bell != null ? bell : p);
+        n.hasBell = bell != null;
+        n.style = BiomeResolver.palette(world, n.center).style();
+        data.put(n);
+        rec.villageId = n.id;
+        ModConfig.LOG.info("Nova vila {} em {} (estilo {}, sino existente: {})", n.id, n.center, n.style, n.hasBell);
+        return n;
+    }
+
+    private BlockPos findVanillaBell(BlockPos p) {
+        try {
+            return world.getPointOfInterestStorage().getNearestPosition(
+                    t -> t.matchesKey(PointOfInterestTypes.MEETING), p, 96,
+                    PointOfInterestStorage.OccupationStatus.ANY).orElse(null);
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    private Project currentProject(VillageRecord vil, long now) {
+        if (rec.projectId != null) {
+            Project p = data.project(rec.projectId);
+            if (p != null && p.active() && (p.builder == null || p.builder.equals(rec.id) || now > p.leaseUntil)) {
+                return claim(p, now);
+            }
+            rec.projectId = null;
+        }
+        Project best = null;
+        double bd = Double.MAX_VALUE;
+        for (Project p : data.projectsOf(vil.id)) {
+            if (!p.active() || now < p.cooldownUntil) {
+                continue;
+            }
+            if (p.builder != null && !p.builder.equals(rec.id) && now <= p.leaseUntil) {
+                continue;
+            }
+            double d = p.origin.getSquaredDistance(v.getBlockPos());
+            if (d < bd) {
+                bd = d;
+                best = p;
+            }
+        }
+        return best == null ? null : claim(best, now);
+    }
+
+    private Project claim(Project p, long now) {
+        p.builder = rec.id;
+        p.leaseUntil = now + 400;
+        rec.projectId = p.id;
+        data.markDirty();
+        return p;
+    }
+
+    private void renewLease(long now) {
+        if (project != null && now - lastLeaseRenew >= 100) {
+            lastLeaseRenew = now;
+            if (rec.id.equals(project.builder)) {
+                project.leaseUntil = now + 400;
+            }
+        }
+    }
+
+    void releaseProject() {
+        if (project != null && rec.id.equals(project.builder)) {
+            project.builder = null;
+            project.leaseUntil = 0;
+        }
+        rec.projectId = null;
+        project = null;
+        bp = null;
+        data.markDirty();
+    }
+
+    /** Casa para um Villager sem residência, ou o Sino quando a vila ainda não foi finalizada. */
+    private boolean queueNewWork(VillageRecord vil, long now) {
+        UUID resident = pickResident(vil, now);
+        if (resident != null) {
+            tasks.add(new SiteSearchTask(vil, resident));
+            return true;
+        }
+        boolean anyActive = false;
+        for (Project p : data.projectsOf(vil.id)) {
+            anyActive |= p.active();
+        }
+        if (!vil.hasBell && !anyActive) {
+            return createBellProject(vil, now);
+        }
+        return false;
+    }
+
+    private boolean createBellProject(VillageRecord vil, long now) {
+        for (int r = 0; r <= 6; r++) {
+            for (int dx = -r; dx <= r; dx++) {
+                for (int dz = -r; dz <= r; dz++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dz)) != r) {
+                        continue;
+                    }
+                    int x = vil.center.getX() + dx;
+                    int z = vil.center.getZ() + dz;
+                    int g = SitePlanner.groundY(world, x, z);
+                    if (g == Integer.MIN_VALUE) {
+                        continue;
+                    }
+                    Project p = new Project(UUID.randomUUID());
+                    p.villageId = vil.id;
+                    p.kind = Project.Kind.BELL;
+                    p.origin = new BlockPos(x, g, z);
+                    p.templateId = "villageexpansion:bell";
+                    p.sizeX = 1;
+                    p.sizeY = 2;
+                    p.sizeZ = 1;
+                    p.biome = BiomeResolver.biomeId(world, p.origin);
+                    claim(p, now);
+                    data.put(p);
+                    ModConfig.LOG.info("Projeto do sino criado em {}", p.origin);
+                    return true;
+                }
+            }
+        }
+        lastError = "sem terreno para o sino";
+        return false;
+    }
+
+    private UUID pickResident(VillageRecord vil, long now) {
+        Box box = new Box(vil.center).expand(ModConfig.maxVillageRadius);
+        List<VillagerEntity> vs = world.getEntitiesByClass(VillagerEntity.class, box, e -> e.isAlive() && !e.isBaby());
+        vs.sort(Comparator.comparingDouble((VillagerEntity e) -> e == v ? -1 : e.squaredDistanceTo(Vec3d.ofCenter(vil.center))));
+        List<Project> projects = data.projectsOf(vil.id);
+        for (VillagerEntity e : vs) {
+            if (e.getBrain().hasMemoryModule(MemoryModuleType.HOME)) {
+                continue;
+            }
+            boolean pending = false;
+            for (Project p : projects) {
+                if (e.getUuid().equals(p.resident)
+                        && (p.active() || (p.status == Project.Status.COMPLETED && now - p.completedAt < 12000))) {
+                    pending = true;
+                    break;
+                }
+            }
+            if (!pending) {
+                return e.getUuid();
+            }
+        }
+        return null;
+    }
+
+    private void completeProject(long now) {
+        Project p = project;
+        p.status = Project.Status.COMPLETED;
+        p.completedAt = now;
+        if (p.kind == Project.Kind.BELL) {
+            VillageRecord vil = data.village(p.villageId);
+            if (vil != null) {
+                vil.hasBell = true;
+            }
+        }
+        ModConfig.LOG.info("Projeto {} ({}) concluído com {} blocos ignorados", p.id, p.kind, p.skipped.cardinality());
+        leaveSite(p);
+        releaseProject();
+        setState(BuilderState.COMPLETED);
+        nextDecision = now + 20;
+        recoveries = 0;
+        repeat.reset();
+        data.markDirty();
+    }
+
+    private void leaveSite(Project p) {
+        if (elevated || v.getY() > p.origin.getY() + 3) {
+            int x = p.origin.getX() - 2;
+            int z = p.origin.getZ() - 2;
+            int g = SitePlanner.groundY(world, x, z);
+            if (g != Integer.MIN_VALUE) {
+                v.requestTeleport(x + 0.5, g + 1, z + 0.5);
+            }
+        }
+        elevated = false;
+    }
+
+    // ------------------------------------------------------------------ estoque / inventário
+
+    int stockCount(String id) {
+        return rec.stock.getOrDefault(id, 0);
+    }
+
+    private Item itemOf(String id) {
+        Identifier i = Identifier.tryParse(id);
+        return i == null ? net.minecraft.item.Items.AIR : Registries.ITEM.get(i);
+    }
+
+    void addStock(String id, int n) {
+        int room = Math.max(0, ModConfig.stockCapacity - rec.stockTotal());
+        int keep = Math.min(n, room);
+        if (keep > 0) {
+            rec.stock.merge(id, keep, Integer::sum);
+        }
+        if (keep < n) { // inventário cheio: preserva o item largando no chão
+            Item it = itemOf(id);
+            int left = n - keep;
+            while (left > 0 && it != net.minecraft.item.Items.AIR) {
+                int t = Math.min(left, it.getMaxCount());
+                v.dropStack(new ItemStack(it, t));
+                left -= t;
+            }
+        }
+        data.markDirty();
+    }
+
+    void receive(String id, int n) {
+        Item it = itemOf(id);
+        if (it == net.minecraft.item.Items.AIR) {
+            return;
+        }
+        if (Tools.spec(new ItemStack(it)).isPresent()) {
+            for (int i = 0; i < n; i++) {
+                Tools.give(v, new ItemStack(it));
+            }
+        } else {
+            addStock(id, n);
+        }
+        progress();
+    }
+
+    private int beltCount(String id) {
+        int n = 0;
+        if (Tools.idOf(v.getMainHandStack()).equals(id)) {
+            n += v.getMainHandStack().getCount();
+        }
+        if (Tools.idOf(v.getOffHandStack()).equals(id)) {
+            n += v.getOffHandStack().getCount();
+        }
+        for (int i = 0; i < v.getInventory().size(); i++) {
+            ItemStack s = v.getInventory().getStack(i);
+            if (!s.isEmpty() && Tools.idOf(s).equals(id)) {
+                n += s.getCount();
+            }
+        }
+        return n;
+    }
+
+    int available(String id) {
+        return stockCount(id) + beltCount(id);
+    }
+
+    boolean consume(String id, int n) {
+        if (available(id) < n) {
+            return false;
+        }
+        int fromStock = Math.min(n, stockCount(id));
+        if (fromStock > 0) {
+            int left = stockCount(id) - fromStock;
+            if (left <= 0) {
+                rec.stock.remove(id);
+            } else {
+                rec.stock.put(id, left);
+            }
+        }
+        int rest = n - fromStock;
+        if (rest > 0) {
+            for (ItemStack s : new ItemStack[]{v.getMainHandStack(), v.getOffHandStack()}) {
+                if (rest > 0 && !s.isEmpty() && Tools.idOf(s).equals(id)) {
+                    int t = Math.min(rest, s.getCount());
+                    s.decrement(t);
+                    rest -= t;
+                }
+            }
+            for (int i = 0; i < v.getInventory().size() && rest > 0; i++) {
+                ItemStack s = v.getInventory().getStack(i);
+                if (!s.isEmpty() && Tools.idOf(s).equals(id)) {
+                    int t = Math.min(rest, s.getCount());
+                    s.decrement(t);
+                    rest -= t;
+                }
+            }
+        }
+        data.markDirty();
+        return true;
+    }
+
+    private Map<String, Integer> invView() {
+        Map<String, Integer> m = new HashMap<>(rec.stock);
+        List<ItemStack> all = new ArrayList<>();
+        all.add(v.getMainHandStack());
+        all.add(v.getOffHandStack());
+        for (int i = 0; i < v.getInventory().size(); i++) {
+            all.add(v.getInventory().getStack(i));
+        }
+        for (ItemStack s : all) {
+            if (!s.isEmpty()) {
+                m.merge(Tools.idOf(s), s.getCount(), Integer::sum);
+            }
+        }
+        return m;
+    }
+
+    void equipForBlock(BlockState s) {
+        ToolFamily fam = Sources.familyOf(s);
+        if (fam == null) {
+            return;
+        }
+        int level = s.isToolRequired() ? Sources.levelOf(s) : 0;
+        int loc = Tools.findBest(v, fam, level);
+        if (loc != Integer.MIN_VALUE && loc != Tools.MAIN) {
+            Tools.equip(v, loc);
+            progress();
+        }
+    }
+
+    void onToolBroken() {
+        lastError = "ferramenta quebrou";
+        progress();
+    }
+
+    // ------------------------------------------------------------------ planejamento
+
+    private void markInfeasible(String item, String why) {
+        infeasibleCount.merge(item, 1, Integer::sum);
+        infeasibleUntil.put(item, world.getTime() + 600);
+        lastError = "indisponível: " + item + " (" + why + ")";
+        rec.lastError = lastError;
+    }
+
+    private boolean isInfeasible(String item, long now) {
+        return infeasibleUntil.getOrDefault(item, 0L) > now;
+    }
+
+    private Set<Station> stationsNearby(long now) {
+        if (stationCache == null || now - stationScanAt > 100) {
+            stationCache = EnumSet.noneOf(Station.class);
+            if (findStation(Blocks.CRAFTING_TABLE, 12) != null) {
+                stationCache.add(Station.CRAFTING_TABLE);
+            }
+            if (findStation(Blocks.FURNACE, 12) != null) {
+                stationCache.add(Station.FURNACE);
+            }
+            stationScanAt = now;
+        }
+        return stationCache;
+    }
+
+    private Set<String> professionsNearby(long now) {
+        if (professionCache == null || now - professionScanAt > 100) {
+            professionCache = VillagerSupply.nearbyProfessions(world, v, 48);
+            professionScanAt = now;
+        }
+        return professionCache;
+    }
+
+    BlockPos findStation(Block b, int r) {
+        BlockPos c = v.getBlockPos();
+        BlockPos best = null;
+        double bd = Double.MAX_VALUE;
+        for (BlockPos p : BlockPos.iterate(c.add(-r, -4, -r), c.add(r, 4, r))) {
+            if (world.getBlockState(p).isOf(b)) {
+                double d = p.getSquaredDistance(c);
+                if (d < bd) {
+                    bd = d;
+                    best = p.toImmutable();
+                }
+            }
+        }
+        return best;
+    }
+
+    private void planAcquire(String item, long now) {
+        lastPlanItem = item;
+        int need = bp.remainingNeed(project, item);
+        int batch = Math.max(1, Math.min(64, need - stockCount(item)));
+        WorldOracle oracle = new WorldOracle(BuilderManager.INDEX, project.wood, stationsNearby(now), professionsNearby(now));
+        Map<String, Integer> inv = invView();
+        Map<ToolFamily, Integer> lv = new HashMap<>(Tools.levels(v));
+        Plan plan = RecipePlanner.plan(oracle, item, batch, inv, lv, null);
+        if (!plan.ok()) {
+            markInfeasible(item, plan.reason());
+            tasks.add(new PlaceTask());
+            return;
+        }
+        // ferramentas opcionais (machado/pá) só se puderem ser fabricadas apenas com o que já há no estoque
+        List<Task> pre = new ArrayList<>();
+        Set<ToolFamily> fams = EnumSet.noneOf(ToolFamily.class);
+        for (PlanStep s : plan.steps()) {
+            if (s.kind() == PlanStep.Kind.GATHER) {
+                Sources.info(s.item()).ifPresent(g -> {
+                    if (g.kind() == GatherInfo.Kind.BLOCK && g.family() != null && !g.toolRequired()
+                            && g.family() != ToolFamily.HOE) {
+                        fams.add(g.family());
+                    }
+                });
+            }
+        }
+        Map<String, Integer> inv2 = new HashMap<>(inv);
+        Map<ToolFamily, Integer> lv2 = new HashMap<>(lv);
+        for (ToolFamily fam : fams) {
+            if (lv2.getOrDefault(fam, -1) >= 0) {
+                continue;
+            }
+            String toolItem = ToolRules.ladder(fam, 0).get(0);
+            Plan tp = RecipePlanner.plan(oracle, toolItem, 1, inv2, lv2, null);
+            boolean craftOnly = tp.ok() && !tp.steps().isEmpty() && tp.steps().stream()
+                    .allMatch(s -> s.kind() == PlanStep.Kind.CRAFT);
+            if (craftOnly) {
+                for (PlanStep s : tp.steps()) {
+                    s.inputs().forEach((k, n) -> inv2.merge(k, -n, Integer::sum));
+                    inv2.merge(s.item(), s.count(), Integer::sum);
+                    pre.add(taskFor(s));
+                }
+                lv2.put(fam, 0);
+            }
+        }
+        List<PlanStep> steps = plan.steps();
+        if (!pre.isEmpty()) {
+            Plan again = RecipePlanner.plan(oracle, item, batch, inv2, lv2, null);
+            if (again.ok()) {
+                steps = again.steps();
+            } else {
+                pre.clear();
+            }
+        }
+        rec.planDump.clear();
+        for (PlanStep s : steps) {
+            rec.planDump.add(s.toString());
+        }
+        data.markDirty();
+        tasks.addAll(pre);
+        for (PlanStep s : steps) {
+            tasks.add(taskFor(s));
+        }
+        tasks.add(new PlaceTask());
+    }
+
+    private Task taskFor(PlanStep s) {
+        switch (s.kind()) {
+            case GATHER:
+                return new GatherTask(s.item(), s.count());
+            case FETCH:
+                return new FetchTask(s);
+            default:
+                return new CraftTask(s);
+        }
+    }
+
+    private boolean recoverTempStation() {
+        if (rec.tempStation == null) {
+            return false;
+        }
+        BlockPos p = rec.tempStation;
+        if (!world.getChunkManager().isChunkLoaded(p.getX() >> 4, p.getZ() >> 4)) {
+            return false;
+        }
+        Identifier id = Identifier.tryParse(rec.tempStationBlock);
+        if (id != null && Registries.BLOCK.containsId(id)) {
+            Block b = Registries.BLOCK.get(id);
+            if (world.getBlockState(p).isOf(b)) {
+                world.breakBlock(p, false, v);
+                addStock(Registries.ITEM.getId(b.asItem()).toString(), 1);
+            }
+        }
+        rec.tempStation = null;
+        data.markDirty();
+        return true;
+    }
+
+    // ------------------------------------------------------------------ tarefas
+
+    /** Procura terreno adequado (em lotes pequenos) e cria o projeto da casa. */
+    final class SiteSearchTask extends Task {
+        final VillageRecord vil;
+        final UUID resident;
+        int cursor;
+
+        SiteSearchTask(VillageRecord vil, UUID resident) {
+            this.vil = vil;
+            this.resident = resident;
+        }
+
+        @Override
+        BuilderState state() {
+            return BuilderState.PLANNING;
+        }
+
+        @Override
+        void start() {
+            goalText = "terreno para casa";
+            targetText = resident.toString().substring(0, 8);
+        }
+
+        @Override
+        Result tick() {
+            long now = world.getTime();
+            long seed = vil.id.getLeastSignificantBits();
+            List<Project> existing = data.projectsOf(vil.id);
+            setState(BuilderState.PLANNING);
+            for (int budget = 0; budget < 3; budget++) {
+                if (cursor > 220) {
+                    lastError = "sem terreno adequado";
+                    return Result.FAILED;
+                }
+                int idx = cursor++;
+                BlockPos c = SitePlanner.candidate(vil.center, idx, seed);
+                int g = SitePlanner.groundY(world, c.getX(), c.getZ());
+                if (g == Integer.MIN_VALUE) {
+                    continue;
+                }
+                BlockPos cc = new BlockPos(c.getX(), g, c.getZ());
+                BiomePalette.Entry pal = BiomeResolver.palette(world, cc);
+                int rot = (int) ((seed + idx) & 3);
+                String tpl = HouseTemplates.pick(world, pal.style(), rot, pal.wood(), seed + idx);
+                if (tpl == null) {
+                    continue;
+                }
+                Blueprint b0 = Blueprint.load(world, tpl, rot, pal.wood());
+                if (b0 == null) {
+                    continue;
+                }
+                BlockPos origin = SitePlanner.evaluate(world, cc, b0, existing);
+                if (origin == null) {
+                    continue;
+                }
+                Project p = new Project(UUID.randomUUID());
+                p.villageId = vil.id;
+                p.kind = Project.Kind.HOUSE;
+                p.origin = origin;
+                p.rotation = rot;
+                p.templateId = tpl;
+                p.biome = BiomeResolver.biomeId(world, origin);
+                p.style = pal.style();
+                p.wood = pal.wood();
+                p.sizeX = b0.sizeX;
+                p.sizeY = b0.sizeY;
+                p.sizeZ = b0.sizeZ;
+                p.resident = resident;
+                claim(p, now);
+                data.put(p);
+                ModConfig.LOG.info("Projeto de casa {} em {} (template {}, madeira {}, residente {})",
+                        p.id, origin, tpl, p.wood, resident);
+                return Result.DONE;
+            }
+            progress();
+            return Result.RUNNING;
+        }
+    }
+
+    /** Coleta um item do mundo: procura, vai até o recurso e minera/tosquia. */
+    final class GatherTask extends Task {
+        final String item;
+        final int count;
+        int goal;
+        ResourceFinder finder;
+        MineSession mine;
+        BlockPos lastFound;
+        boolean needsTool;
+        final Set<Long> rejected = new HashSet<>();
+        SheepEntity sheep;
+        long retarget;
+
+        GatherTask(String item, int count) {
+            this.item = item;
+            this.count = count;
+        }
+
+        @Override
+        BuilderState state() {
+            return state;
+        }
+
+        @Override
+        void start() {
+            goal = stockCount(item) + count;
+            goalText = shortId(item) + " x" + count;
+            targetText = shortId(item);
+        }
+
+        @Override
+        void abort() {
+            if (mine != null) {
+                mine.cleanup();
+            }
+        }
+
+        @Override
+        Result tick() {
+            if (stockCount(item) >= goal) {
+                return Result.DONE;
+            }
+            Optional<GatherInfo> info = Sources.info(item);
+            if (info.isEmpty()) {
+                lastError = "não é coletável: " + item;
+                return Result.FAILED;
+            }
+            long now = world.getTime();
+            if (info.get().kind() == GatherInfo.Kind.SHEEP) {
+                return tickSheep(now);
+            }
+            if (mine == null) {
+                setState(BuilderState.SEARCHING_RESOURCE);
+                if (finder == null) {
+                    BlockPos origin = lastFound != null ? lastFound : v.getBlockPos();
+                    Set<Block> blocks = new HashSet<>(Sources.blocks(item));
+                    finder = new ResourceFinder(world, blocks, origin, ModConfig.searchRadius, rejected,
+                            p -> !BuilderManager.leases(world).isHeldByOther(Long.toString(p.asLong()), rec.id, now));
+                }
+                ResourceFinder.Found f = finder.tick(v, ModConfig.scanColumnsPerTick, 2);
+                if (f != null) {
+                    BuilderManager.leases(world).tryAcquire(Long.toString(f.target().asLong()), rec.id, now, 600);
+                    mine = new MineSession(BuilderController.this, f.target(), world.getBlockState(f.target()).getBlock(), true);
+                    lastFound = f.target();
+                    finder = null;
+                    progress();
+                } else if (finder != null && finder.exhausted()) {
+                    markInfeasible(item, "nenhum recurso acessível");
+                    lastError = "nenhum recurso acessível: " + shortId(item);
+                    return Result.FAILED;
+                } else {
+                    progress();
+                }
+                return Result.RUNNING;
+            }
+            MineSession.Result r = mine.tick();
+            targetText = shortId(item) + (mine.percent() > 0 ? " (" + (int) mine.percent() + "%)" : "");
+            if (r == MineSession.Result.RUNNING) {
+                return Result.RUNNING;
+            }
+            BuilderManager.leases(world).release(Long.toString(mine.target.asLong()), rec.id);
+            if (r == MineSession.Result.DONE) {
+                mine = null;
+                return Result.RUNNING;
+            }
+            if (mine.needsTool) {
+                needsTool = true;
+                lastError = mine.failReason;
+                return Result.FAILED;
+            }
+            rejected.add(mine.target.asLong());
+            mine = null;
+            return Result.RUNNING;
+        }
+
+        private Result tickSheep(long now) {
+            if (sheep == null || !sheep.isAlive() || sheep.isSheared()) {
+                setState(BuilderState.SEARCHING_RESOURCE);
+                List<SheepEntity> l = world.getEntitiesByClass(SheepEntity.class,
+                        v.getBoundingBox().expand(ModConfig.searchRadius),
+                        s -> s.isAlive() && !s.isSheared() && !s.isBaby() && s.getColor() == DyeColor.WHITE);
+                if (l.isEmpty()) {
+                    markInfeasible(item, "nenhuma ovelha disponível");
+                    lastError = "nenhuma ovelha disponível";
+                    return Result.FAILED;
+                }
+                l.sort(Comparator.comparingDouble(s -> s.squaredDistanceTo(v)));
+                sheep = l.get(0);
+            }
+            if (v.squaredDistanceTo(sheep) > 6.25) {
+                setState(BuilderState.TRAVELING_TO_RESOURCE);
+                if (now >= retarget) {
+                    nav.go(sheep.getBlockPos(), 2.0, now);
+                    retarget = now + 20;
+                }
+                return Result.RUNNING;
+            }
+            nav.clear();
+            setState(BuilderState.GATHERING_RESOURCE);
+            sheep.setSheared(true);
+            receive(item, 1 + world.random.nextInt(3));
+            v.swingHand(Hand.MAIN_HAND);
+            sheep = null;
+            return Result.RUNNING;
+        }
+    }
+
+    /** Pede o item a um Villager de profissão relacionada (sem custo). */
+    final class FetchTask extends Task {
+        final PlanStep step;
+        VillagerEntity from;
+        long retarget;
+
+        FetchTask(PlanStep step) {
+            this.step = step;
+        }
+
+        @Override
+        BuilderState state() {
+            return BuilderState.TRAVELING_TO_VILLAGER;
+        }
+
+        @Override
+        void start() {
+            goalText = shortId(step.item()) + " x" + step.count();
+        }
+
+        @Override
+        Result tick() {
+            long now = world.getTime();
+            setState(BuilderState.TRAVELING_TO_VILLAGER);
+            if (from == null || !from.isAlive()) {
+                Optional<VillagerEntity> o = VillagerSupply.find(world, v, step.item(), 48);
+                if (o.isEmpty()) {
+                    lastError = "nenhum villager fornece " + shortId(step.item());
+                    return Result.FAILED;
+                }
+                from = o.get();
+            }
+            targetText = VillagerSupply.professionOf(from);
+            if (v.squaredDistanceTo(from) > 9) {
+                if (now >= retarget) {
+                    nav.go(from.getBlockPos(), 2.0, now);
+                    retarget = now + 20;
+                }
+                return Result.RUNNING;
+            }
+            nav.clear();
+            receive(step.item(), step.count());
+            return Result.DONE;
+        }
+    }
+
+    /** Fabrica/funde usando estação existente ou temporária (colocada, usada e recolhida). */
+    final class CraftTask extends Task {
+        final PlanStep step;
+        int crafted;
+        long nextAt;
+        BlockPos stationPos;
+        boolean temp;
+        boolean ready;
+        long leaseRenew;
+        String leaseKey;
+
+        CraftTask(PlanStep step) {
+            this.step = step;
+        }
+
+        private Station station() {
+            return step.recipe().station();
+        }
+
+        private Block stationBlock() {
+            return station() == Station.FURNACE ? Blocks.FURNACE : Blocks.CRAFTING_TABLE;
+        }
+
+        @Override
+        BuilderState state() {
+            return station() == Station.NONE ? BuilderState.CRAFTING : BuilderState.USING_WORKSTATION;
+        }
+
+        @Override
+        void start() {
+            goalText = shortId(step.item()) + " x" + step.count();
+            targetText = station() == Station.NONE ? "inventário" : shortId(Registries.BLOCK.getId(stationBlock()).toString());
+        }
+
+        @Override
+        void abort() {
+            cleanup();
+        }
+
+        private void cleanup() {
+            if (temp && stationPos != null) {
+                if (world.getBlockState(stationPos).isOf(stationBlock())) {
+                    world.breakBlock(stationPos, false, v);
+                    addStock(Registries.ITEM.getId(stationBlock().asItem()).toString(), 1);
+                }
+                rec.tempStation = null;
+                data.markDirty();
+                temp = false;
+            }
+            if (leaseKey != null) {
+                BuilderManager.leases(world).release(leaseKey, rec.id);
+                leaseKey = null;
+            }
+        }
+
+        @Override
+        Result tick() {
+            long now = world.getTime();
+            setState(state());
+            for (Map.Entry<String, Integer> e : step.inputs().entrySet()) {
+                if (available(e.getKey()) < e.getValue() && crafted < step.crafts() && !ready) {
+                    lastError = "faltam ingredientes para " + shortId(step.item());
+                    return Result.FAILED;
+                }
+            }
+            if (station() != Station.NONE && !ready) {
+                return prepareStation(now);
+            }
+            if (stationPos != null && v.squaredDistanceTo(Vec3d.ofCenter(stationPos)) > 25) {
+                nav.go(stationPos, 2.5, now);
+                return Result.RUNNING;
+            }
+            nav.clear();
+            int per = station() == Station.FURNACE ? ModConfig.smeltTicksPerItem : ModConfig.craftTicksPerRecipe;
+            if (nextAt == 0) {
+                nextAt = now + per;
+            }
+            if (now >= nextAt) {
+                crafted++;
+                nextAt = now + per;
+                v.swingHand(Hand.MAIN_HAND);
+                progress();
+            }
+            if (leaseKey != null && now - leaseRenew > 100) {
+                leaseRenew = now;
+                BuilderManager.leases(world).renew(leaseKey, rec.id, now, 400);
+            }
+            if (crafted >= step.crafts()) {
+                for (Map.Entry<String, Integer> e : step.inputs().entrySet()) {
+                    if (!consume(e.getKey(), e.getValue())) {
+                        cleanup();
+                        lastError = "ingredientes sumiram: " + e.getKey();
+                        return Result.FAILED;
+                    }
+                }
+                receive(step.item(), step.count());
+                cleanup();
+                return Result.DONE;
+            }
+            return Result.RUNNING;
+        }
+
+        private Result prepareStation(long now) {
+            setState(BuilderState.USING_WORKSTATION);
+            if (stationPos == null) {
+                BlockPos found = findStation(stationBlock(), 12);
+                boolean furnace = station() == Station.FURNACE;
+                if (found != null) {
+                    String key = Long.toString(found.asLong());
+                    if (!furnace || BuilderManager.leases(world).tryAcquire(key, rec.id, now, 400)) {
+                        stationPos = found;
+                        if (furnace) {
+                            leaseKey = key;
+                            leaseRenew = now;
+                        }
+                    }
+                }
+                if (stationPos == null) {
+                    String itemId = Registries.ITEM.getId(stationBlock().asItem()).toString();
+                    if (available(itemId) >= 1) {
+                        if (!placeTemp(itemId)) {
+                            lastError = "sem espaço para colocar a estação";
+                            return Result.FAILED;
+                        }
+                    } else if (found != null) {
+                        waitReason = "estação ocupada por outro construtor";
+                        return Result.RUNNING;
+                    } else {
+                        lastError = "sem estação disponível";
+                        return Result.FAILED;
+                    }
+                }
+            }
+            if (v.squaredDistanceTo(Vec3d.ofCenter(stationPos)) > 9) {
+                nav.go(stationPos, 2.5, now);
+                progress();
+                return Result.RUNNING;
+            }
+            nav.clear();
+            ready = true;
+            return Result.RUNNING;
+        }
+
+        private boolean placeTemp(String itemId) {
+            BlockPos base = v.getBlockPos();
+            for (Direction d : Direction.Type.HORIZONTAL) {
+                BlockPos p = base.offset(d);
+                BlockPos below = p.down();
+                if (world.getBlockState(p).isAir() && world.getBlockState(below).isSideSolidFullSquare(world, below, Direction.UP)
+                        && world.canPlace(stationBlock().getDefaultState(), p, ShapeContext.absent())) {
+                    if (!consume(itemId, 1)) {
+                        return false;
+                    }
+                    world.setBlockState(p, stationBlock().getDefaultState(), Block.NOTIFY_ALL);
+                    rec.tempStation = p.toImmutable();
+                    rec.tempStationBlock = Registries.BLOCK.getId(stationBlock()).toString();
+                    data.markDirty();
+                    stationPos = p.toImmutable();
+                    temp = true;
+                    if (station() == Station.FURNACE) {
+                        leaseKey = Long.toString(p.asLong());
+                        BuilderManager.leases(world).tryAcquire(leaseKey, rec.id, world.getTime(), 400);
+                    }
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    /** Coloca os blocos do projeto: pula o que falta material, adia o que ainda não tem suporte, escava obstáculos. */
+    final class PlaceTask extends Task {
+        int idx;
+        int placed;
+        int deferred;
+        int unavail;
+        boolean force;
+        String firstLack;
+        long nextPlaceAt;
+        MineSession clearing;
+        int clearingIdx = -1;
+        BuilderState cur = BuilderState.PLACING_BLOCK;
+        final Map<Integer, Integer> fails = new HashMap<>();
+        final Set<Long> badStands = new HashSet<>();
+        BlockPos curStand;
+        int curStandFor = -1;
+        long travelSince;
+
+        @Override
+        BuilderState state() {
+            return cur;
+        }
+
+        @Override
+        void abort() {
+            if (clearing != null) {
+                clearing.cleanup();
+            }
+        }
+
+        private void bump(int i) {
+            int f = fails.merge(i, 1, Integer::sum);
+            if (f >= 3) {
+                project.skipped.set(i);
+                lastError = "bloco inacessível ignorado (" + i + ")";
+                data.markDirty();
+            }
+        }
+
+        @Override
+        Result tick() {
+            if (project == null || bp == null) {
+                return Result.DONE;
+            }
+            long now = world.getTime();
+            setState(cur);
+            if (clearing != null) {
+                cur = BuilderState.GATHERING_RESOURCE;
+                MineSession.Result r = clearing.tick();
+                if (r == MineSession.Result.RUNNING) {
+                    return Result.RUNNING;
+                }
+                if (r == MineSession.Result.FAILED) {
+                    lastError = clearing.failReason;
+                    bump(clearingIdx);
+                }
+                clearing.cleanup();
+                clearing = null;
+                cur = BuilderState.PLACING_BLOCK;
+                return Result.RUNNING;
+            }
+            if (now < nextPlaceAt) {
+                return Result.RUNNING;
+            }
+            for (int guard = 0; guard < 300; guard++) {
+                if (idx >= bp.size()) {
+                    if (placed > 0) {
+                        idx = 0;
+                        placed = 0;
+                        deferred = 0;
+                        unavail = 0;
+                        firstLack = null;
+                        return Result.RUNNING;
+                    }
+                    if (deferred > 0 && !force) {
+                        force = true;
+                        idx = 0;
+                        deferred = 0;
+                        return Result.RUNNING;
+                    }
+                    lackItem = firstLack;
+                    unavailable = unavail;
+                    afterPlace(now);
+                    return Result.DONE;
+                }
+                Blueprint.Entry e = bp.entries.get(idx);
+                if (project.done.get(idx) || project.skipped.get(idx)) {
+                    idx++;
+                    continue;
+                }
+                BlockPos pos = project.origin.add(e.rel());
+                BlockState want = e.state();
+                if (!world.getChunkManager().isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) {
+                    idx++;
+                    continue;
+                }
+                BlockState have = world.getBlockState(pos);
+                if (have == want || (have.isAir() && want.isAir())) {
+                    project.done.set(idx);
+                    data.markDirty();
+                    idx++;
+                    continue;
+                }
+                String item = e.item();
+                if (item != null) {
+                    if (infeasibleCount.getOrDefault(item, 0) >= 3) {
+                        project.skipped.set(idx);
+                        data.markDirty();
+                        idx++;
+                        continue;
+                    }
+                    if (stockCount(item) < 1 && available(item) < 1) {
+                        if (isInfeasible(item, now)) {
+                            unavail++;
+                        } else if (firstLack == null) {
+                            firstLack = item;
+                        }
+                        idx++;
+                        continue;
+                    }
+                }
+                if (!force && !want.isAir() && !want.canPlaceAt(world, pos)) {
+                    deferred++;
+                    idx++;
+                    continue;
+                }
+                boolean obstacle = !have.isAir() && !have.isReplaceable() && have.getFluidState().isEmpty();
+                if (obstacle) {
+                    clearing = new MineSession(BuilderController.this, pos, have.getBlock(), true);
+                    clearingIdx = idx;
+                    return Result.RUNNING;
+                }
+                if (!want.isAir() && !world.canPlace(want, pos, ShapeContext.absent())) {
+                    if (v.getBoundingBox().intersects(new Box(pos))) {
+                        badStands.add(v.getBlockPos().asLong());
+                        curStand = null;
+                        curStandFor = -1;
+                        BlockPos st = findBuildStand(pos);
+                        if (st != null) {
+                            nav.go(st, 1.3, now);
+                            cur = BuilderState.TRAVELING_TO_BUILD_SITE;
+                            return Result.RUNNING;
+                        }
+                    }
+                    deferred++;
+                    idx++;
+                    continue;
+                }
+                double reach = ModConfig.buildReach;
+                if (v.getEyePos().squaredDistanceTo(Vec3d.ofCenter(pos)) > reach * reach) {
+                    if (curStandFor != idx || curStand == null || badStands.contains(curStand.asLong())) {
+                        curStand = findBuildStand(pos);
+                        curStandFor = idx;
+                        travelSince = now;
+                        if (curStand == null) {
+                            bump(idx);
+                            idx++;
+                            continue;
+                        }
+                    }
+                    nav.go(curStand, 1.3, now);
+                    cur = BuilderState.TRAVELING_TO_BUILD_SITE;
+                    targetText = "obra";
+                    boolean timedOut = now - travelSince > ModConfig.navTimeoutTicks;
+                    if (timedOut || (nav.arrived(v) && now - travelSince > 20)) {
+                        badStands.add(curStand.asLong());
+                        curStand = null;
+                        bump(idx);
+                    }
+                    return Result.RUNNING;
+                }
+                nav.clear();
+                cur = BuilderState.PLACING_BLOCK;
+                targetText = shortId(Registries.BLOCK.getId(want.getBlock()).toString());
+                v.getLookControl().lookAt(Vec3d.ofCenter(pos));
+                if (!world.setBlockState(pos, want, Block.NOTIFY_ALL)) {
+                    bump(idx);
+                    idx++;
+                    continue;
+                }
+                if (item != null) {
+                    consume(item, 1);
+                }
+                world.playSound(null, pos, want.getSoundGroup().getPlaceSound(), SoundCategory.BLOCKS, 1.0f, 0.8f);
+                v.swingHand(Hand.MAIN_HAND);
+                project.done.set(idx);
+                data.markDirty();
+                placed++;
+                idx++;
+                progress();
+                nextPlaceAt = now + ModConfig.placeIntervalTicks;
+                return Result.RUNNING;
+            }
+            return Result.RUNNING;
+        }
+
+        private BlockPos findBuildStand(BlockPos pos) {
+            BlockPos st = Stand.find(world, v, pos, ModConfig.buildReach, false, true, badStands, 5);
+            if (st == null && ModConfig.allowElevatedTeleport) {
+                BlockPos t = Stand.find(world, v, pos, ModConfig.buildReach, false, false, badStands, 3);
+                if (t != null) {
+                    v.requestTeleport(t.getX() + 0.5, t.getY(), t.getZ() + 0.5);
+                    elevated = true;
+                    return t;
+                }
+            }
+            return st;
+        }
+    }
+
+    /** Executado quando uma passada de construção termina: decide entre concluir, adquirir material ou esperar. */
+    private void afterPlace(long now) {
+        if (project == null) {
+            return;
+        }
+        if (project.finished(bp.size())) {
+            completeProject(now);
+        } else if (lackItem != null) {
+            planAcquire(lackItem, now);
+        } else if (unavailable > 0) {
+            project.cooldownUntil = now + 1200;
+            lastError = "material indisponível; seguindo para outra tarefa";
+            releaseProject();
+            idle("material indisponível");
+            nextDecision = now + 100;
+        } else {
+            completeProject(now);
+        }
+    }
+
+    // ------------------------------------------------------------------ debug
+
+    private static String shortId(String id) {
+        return id != null && id.startsWith("minecraft:") ? id.substring(10) : String.valueOf(id);
+    }
+
+    private String label() {
+        String s;
+        switch (state) {
+            case IDLE:
+                s = "Aguardando: " + waitReason;
+                break;
+            case PLANNING:
+                s = "Planejando: " + goalText;
+                break;
+            case CHECKING_MATERIALS:
+                s = "Verificando materiais";
+                break;
+            case SEARCHING_RESOURCE:
+                s = "Procurando: " + targetText;
+                break;
+            case TRAVELING_TO_RESOURCE:
+                s = "Indo ao recurso: " + targetText;
+                break;
+            case GATHERING_RESOURCE:
+                s = "Coletando: " + targetText;
+                break;
+            case RETURNING_TO_BASE:
+                s = "Voltando à obra";
+                break;
+            case CHECKING_TOOL:
+                s = "Equipando: " + targetText;
+                break;
+            case CRAFTING:
+                s = "Fabricando: " + goalText;
+                break;
+            case USING_WORKSTATION:
+                s = "Usando: " + targetText;
+                break;
+            case TRAVELING_TO_VILLAGER:
+                s = "Indo ao villager: " + targetText;
+                break;
+            case TRAVELING_TO_BUILD_SITE:
+                s = "Indo à obra";
+                break;
+            case PLACING_BLOCK:
+                s = "Construindo: " + targetText;
+                break;
+            case RECOVERING:
+                s = "Recuperando: " + lastError;
+                break;
+            default:
+                s = "Concluído";
+        }
+        return s.length() > 70 ? s.substring(0, 70) : s;
+    }
+
+    private void updateLabel(long now) {
+        if (!ModConfig.debug) {
+            clearLabel();
+            return;
+        }
+        if (now - lastLabelTick < 5) {
+            return;
+        }
+        lastLabelTick = now;
+        String text = label();
+        if (!text.equals(lastLabel)) {
+            lastLabel = text;
+            v.setCustomName(Text.literal(text));
+            v.setCustomNameVisible(true);
+            labelOn = true;
+        }
+    }
+
+    private void clearLabel() {
+        if (labelOn) {
+            v.setCustomName(null);
+            v.setCustomNameVisible(false);
+            labelOn = false;
+            lastLabel = "";
+        }
+    }
+}

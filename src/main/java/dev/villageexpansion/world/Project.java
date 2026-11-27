@@ -1,0 +1,141 @@
+package dev.villageexpansion.world;
+
+import java.util.BitSet;
+import java.util.UUID;
+import net.minecraft.nbt.NbtCompound;
+import net.minecraft.util.math.BlockPos;
+
+/**
+ * Plano persistente de uma construção. A lista de blocos é recalculada a partir de
+ * (templateId, rotation, wood); só o progresso (bits) é salvo. Isso permite migrar a paleta
+ * de materiais sem perder etapas já concluídas.
+ */
+public final class Project {
+    public enum Kind { HOUSE, BELL }
+
+    public enum Status { PLANNED, BUILDING, COMPLETED, ABANDONED }
+
+    public final UUID id;
+    public UUID villageId;
+    public Kind kind = Kind.HOUSE;
+    public Status status = Status.PLANNED;
+    public BlockPos origin = BlockPos.ORIGIN;
+    public int rotation;
+    public String templateId = "";
+    public String biome = "";
+    public String style = "plains";
+    /** null = não trocar madeira (ex.: deserto). */
+    public String wood;
+    public int sizeX = 1;
+    public int sizeY = 1;
+    public int sizeZ = 1;
+    public UUID resident;
+    public UUID builder;
+    public long leaseUntil;
+    public long cooldownUntil;
+    public long completedAt;
+    public final BitSet done = new BitSet();
+    public final BitSet skipped = new BitSet();
+
+    public Project(UUID id) {
+        this.id = id;
+    }
+
+    public boolean active() {
+        return status == Status.PLANNED || status == Status.BUILDING;
+    }
+
+    public boolean finished(int total) {
+        for (int i = 0; i < total; i++) {
+            if (!done.get(i) && !skipped.get(i)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    public int remaining(int total) {
+        int n = 0;
+        for (int i = 0; i < total; i++) {
+            if (!done.get(i) && !skipped.get(i)) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    public boolean overlaps(Project o, int margin) {
+        return origin.getX() - margin < o.origin.getX() + o.sizeX && origin.getX() + sizeX + margin > o.origin.getX()
+                && origin.getZ() - margin < o.origin.getZ() + o.sizeZ && origin.getZ() + sizeZ + margin > o.origin.getZ();
+    }
+
+    public NbtCompound toNbt() {
+        NbtCompound n = new NbtCompound();
+        n.putUuid("id", id);
+        if (villageId != null) {
+            n.putUuid("village", villageId);
+        }
+        n.putString("kind", kind.name());
+        n.putString("status", status.name());
+        n.putLong("origin", origin.asLong());
+        n.putInt("rotation", rotation);
+        n.putString("template", templateId);
+        n.putString("biome", biome);
+        n.putString("style", style);
+        n.putString("wood", wood == null ? "" : wood);
+        n.putInt("sx", sizeX);
+        n.putInt("sy", sizeY);
+        n.putInt("sz", sizeZ);
+        if (resident != null) {
+            n.putUuid("resident", resident);
+        }
+        if (builder != null) {
+            n.putUuid("builder", builder);
+        }
+        n.putLong("leaseUntil", leaseUntil);
+        n.putLong("cooldownUntil", cooldownUntil);
+        n.putLong("completedAt", completedAt);
+        n.putLongArray("done", done.toLongArray());
+        n.putLongArray("skipped", skipped.toLongArray());
+        return n;
+    }
+
+    public static Project fromNbt(NbtCompound n) {
+        Project p = new Project(n.getUuid("id"));
+        if (n.contains("village")) {
+            p.villageId = n.getUuid("village");
+        }
+        p.kind = parse(Kind.class, n.getString("kind"), Kind.HOUSE);
+        p.status = parse(Status.class, n.getString("status"), Status.PLANNED);
+        p.origin = BlockPos.fromLong(n.getLong("origin"));
+        p.rotation = n.getInt("rotation");
+        p.templateId = n.getString("template");
+        p.biome = n.getString("biome");
+        p.style = n.getString("style");
+        String w = n.getString("wood");
+        p.wood = w.isEmpty() ? null : w;
+        p.sizeX = Math.max(1, n.getInt("sx"));
+        p.sizeY = Math.max(1, n.getInt("sy"));
+        p.sizeZ = Math.max(1, n.getInt("sz"));
+        if (n.contains("resident")) {
+            p.resident = n.getUuid("resident");
+        }
+        if (n.contains("builder")) {
+            p.builder = n.getUuid("builder");
+        }
+        p.leaseUntil = n.getLong("leaseUntil");
+        p.cooldownUntil = n.getLong("cooldownUntil");
+        p.completedAt = n.getLong("completedAt");
+        p.done.or(BitSet.valueOf(n.getLongArray("done")));
+        p.skipped.or(BitSet.valueOf(n.getLongArray("skipped")));
+        return p;
+    }
+
+    private static <E extends Enum<E>> E parse(Class<E> c, String s, E def) {
+        try {
+            return Enum.valueOf(c, s);
+        } catch (IllegalArgumentException e) {
+            return def;
+        }
+    }
+}

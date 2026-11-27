@@ -1,0 +1,9 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [" C ", "PPP"],
+  "key": {
+    "C": { "item": "minecraft:crafting_table" },
+    "P": { "tag": "minecraft:planks" }
+  },
+  "result": { "id": "villageexpansion:builders_table", "count": 1 }
+}
