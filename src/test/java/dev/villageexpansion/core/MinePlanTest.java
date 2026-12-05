@@ -244,11 +244,25 @@ class MinePlanTest {
                     cells.add(key(p[0], p[1], p[2]));
                 }
             }
+            Set<String> floor = new HashSet<>();
+            for (int c = 0; c < s.len(); c++) {
+                for (int[] p : MinePlan.shell(s, c)) {
+                    floor.add(key(p[0], p[1], p[2]));
+                }
+            }
             Set<String> used = new HashSet<>();
             for (int c = 0; c < s.len(); c++) {
                 for (MinePlan.Feat f : MinePlan.features(s, c)) {
-                    assertTrue(cells.contains(key(f.x(), f.y(), f.z())), s.kind() + " feat fora do volume");
-                    assertTrue(used.add(key(f.x(), f.y(), f.z())), "elementos colidem");
+                    String k = key(f.x(), f.y(), f.z());
+                    if (f.type() == MinePlan.FType.SLEEPER) {
+                        // dormente é piso: fica na casca, logo abaixo do túnel
+                        assertTrue(floor.contains(k), "dormente fora do piso");
+                        assertFalse(cells.contains(k), "dormente não invade o espaço livre");
+                        assertEquals(s.colY(0) - 1, f.y(), "dormente no nível do piso");
+                    } else {
+                        assertTrue(cells.contains(k), s.kind() + " feat fora do volume");
+                    }
+                    assertTrue(used.add(k), "elementos colidem");
                 }
             }
         }

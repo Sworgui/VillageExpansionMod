@@ -299,6 +299,9 @@ final class MineWork {
             w.setBlockState(floor, Blocks.COBBLESTONE.getDefaultState());
         }
         boolean allFeatures = finishShell(col) & placeFeatures(col);
+        if (segIdx == 0 && col >= 1) {
+            MineEntrance.build(c, mine); // boca enfeitada; tenta de novo enquanto faltar madeira
+        }
         MineRecord.SegData d = mine.segs.get(segIdx);
         d.done = col + 1;
         if (allFeatures && d.fdone == col) {
@@ -402,6 +405,19 @@ final class MineWork {
                     }
                     c.consume("minecraft:torch", 1);
                     w.setBlockState(p, st);
+                    break;
+                }
+                case SLEEPER: {
+                    // piso de tábuas sob a moldura: troca o pedregulho do acabamento
+                    if (cur.isOf(Blocks.CHEST) || cur.getBlock() instanceof net.minecraft.block.SignBlock) {
+                        break;
+                    }
+                    Block b = woodBlock("planks");
+                    if (b == null) {
+                        all = false;
+                        break;
+                    }
+                    w.setBlockState(p, b.getDefaultState());
                     break;
                 }
                 case CHEST: {

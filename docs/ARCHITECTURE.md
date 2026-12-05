@@ -62,6 +62,9 @@
 | Casa antes da mina (corredores por ida) | `MineGather.route`, `ModConfig.mineCorridorsPerTrip`, `currentProject` |
 | Desvio da escada por água | `MineSite.rerouteIfFlooded`, `MinePlan.turn`, `MineRecord.SegData.dead` |
 | Acabamento em pedregulho | `MinePlan.shell`, `MineWork.finishShell` |
+| Boca enfeitada da mina | `ai/MineEntrance`, `MineRecord.entranceDone` |
+| Dormentes de tábua | `MinePlan.FType.SLEEPER`, `MineWork.placeFeatures` |
+| Ferramentas de ferro | `BuilderController.tierOrder/planSupply`, `ModConfig.ironTools` |
 | Busca de superfície e saltos | `BuilderController.GatherTask` |
 | Saída da mina | `BuilderController.ExitMineTask`, `insideMine()` |
 

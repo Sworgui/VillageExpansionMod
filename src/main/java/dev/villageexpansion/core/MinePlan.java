@@ -33,7 +33,7 @@ public final class MinePlan {
 
     public enum Kind { RAMP, LANDING, HUB, CORRIDOR }
 
-    public enum FType { POST, BEAM, TORCH, CHEST }
+    public enum FType { POST, BEAM, TORCH, CHEST, SLEEPER }
 
     /**
      * Um trecho reto. (x,y,z) = pés da coluna 0. Rampa desce 1 bloco por coluna; os demais são planos.
@@ -228,6 +228,8 @@ public final class MinePlan {
             }
             for (int w = -1; w <= 1; w++) {
                 out.add(new Feat(FType.BEAM, cx + DX[lat] * w, fy + HEIGHT - 1, cz + DZ[lat] * w, -1));
+                // dormentes de tábua no piso, como os trilhos velhos das minas abandonadas
+                out.add(new Feat(FType.SLEEPER, cx + DX[lat] * w, fy - 1, cz + DZ[lat] * w, -1));
             }
         }
         if ((s.kind() == Kind.RAMP || s.kind() == Kind.CORRIDOR) && c % 6 == 3) {

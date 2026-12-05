@@ -51,6 +51,8 @@ public final class ModConfig {
     public static int mineMaxCorridors = 56;
     /** Quantos corredores novos uma única ida à mina pode abrir (a casa vem antes de continuar a mina). */
     public static int mineCorridorsPerTrip = 2;
+    /** Subir as ferramentas para ferro quando houver ferro de sobra (picareta, pá e machado). */
+    public static boolean ironTools = true;
     /** Se o caminho dentro da mina travar, teletransporta o construtor até o próximo ponto da rota. */
     public static boolean mineTeleportFallback = true;
     /** Caminhos (dirt path / smooth sandstone) ligando as obras ao sino. */
@@ -99,6 +101,7 @@ public final class ModConfig {
         mineRampRun = clamp(num(p, "mineRampRun", mineRampRun), 8, 48);
         mineMaxCorridors = clamp(num(p, "mineMaxCorridors", mineMaxCorridors), 2, 400);
         mineCorridorsPerTrip = clamp(num(p, "mineCorridorsPerTrip", mineCorridorsPerTrip), 1, 20);
+        ironTools = bool(p, "ironTools", ironTools);
         mineTeleportFallback = bool(p, "mineTeleportFallback", mineTeleportFallback);
         pathsEnabled = bool(p, "pathsEnabled", pathsEnabled);
         jobHouses = bool(p, "jobHouses", jobHouses);
@@ -135,6 +138,7 @@ public final class ModConfig {
         p.setProperty("mineRampRun", String.valueOf(mineRampRun));
         p.setProperty("mineMaxCorridors", String.valueOf(mineMaxCorridors));
         p.setProperty("mineCorridorsPerTrip", String.valueOf(mineCorridorsPerTrip));
+        p.setProperty("ironTools", String.valueOf(ironTools));
         p.setProperty("mineTeleportFallback", String.valueOf(mineTeleportFallback));
         p.setProperty("pathsEnabled", String.valueOf(pathsEnabled));
         p.setProperty("jobHouses", String.valueOf(jobHouses));

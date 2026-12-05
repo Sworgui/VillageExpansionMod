@@ -1113,17 +1113,20 @@ public final class BuilderController {
             if (lv2.getOrDefault(fam, -1) >= 0) {
                 continue;
             }
-            String toolItem = ToolRules.ladder(fam, 0).get(0);
-            Plan tp = RecipePlanner.plan(oracle, toolItem, 1, inv2, lv2, null);
-            boolean craftOnly = tp.ok() && !tp.steps().isEmpty() && tp.steps().stream()
-                    .allMatch(s -> s.kind() == PlanStep.Kind.CRAFT);
-            if (craftOnly) {
+            for (String toolItem : tierOrder(fam)) {
+                Plan tp = RecipePlanner.plan(oracle, toolItem, 1, inv2, lv2, null);
+                boolean craftOnly = tp.ok() && !tp.steps().isEmpty() && tp.steps().stream()
+                        .allMatch(s -> s.kind() == PlanStep.Kind.CRAFT);
+                if (!craftOnly) {
+                    continue;
+                }
                 for (PlanStep s : tp.steps()) {
                     s.inputs().forEach((k, n) -> inv2.merge(k, -n, Integer::sum));
                     inv2.merge(s.item(), s.count(), Integer::sum);
                     pre.add(taskFor(s));
                 }
-                lv2.put(fam, 0);
+                lv2.put(fam, ToolRules.parse(toolItem).map(t -> t.level()).orElse(0));
+                break;
             }
         }
         List<PlanStep> steps = plan.steps();
@@ -1156,6 +1159,17 @@ public final class BuilderController {
         return out;
     }
 
+    /** Ordem de preferência de material da ferramenta: ferro primeiro (se houver), depois pedra e madeira. */
+    private List<String> tierOrder(ToolFamily fam) {
+        List<String> out = new ArrayList<>();
+        if (ModConfig.ironTools) {
+            out.add(ToolRules.ladder(fam, 2).get(0));
+        }
+        out.add(ToolRules.ladder(fam, 1).get(0));
+        out.add(ToolRules.ladder(fam, 0).get(0));
+        return out;
+    }
+
     /** Tochas, cercas e tábuas para a mina (opcionais: se não der para obtê-los, a mina segue sem eles). */
     List<Task> planSupply(long now) {
         List<Task> out = new ArrayList<>();
@@ -1181,6 +1195,25 @@ public final class BuilderController {
                 continue;
             }
             out.addAll(ts);
+        }
+        if (ModConfig.ironTools) {
+            // picareta, pá e machado de ferro antes de descer, se já houver ferro para isso
+            Map<ToolFamily, Integer> lv = Tools.levels(v);
+            for (ToolFamily fam : List.of(ToolFamily.PICKAXE, ToolFamily.SHOVEL, ToolFamily.AXE)) {
+                if (lv.getOrDefault(fam, -1) >= 2) {
+                    continue;
+                }
+                String id = ToolRules.ladder(fam, 2).get(0);
+                if (supplyBlockedUntil.getOrDefault(id, 0L) > now) {
+                    continue;
+                }
+                List<Task> ts = buildPlan(id, 1, true, now);
+                if (ts == null) {
+                    supplyBlockedUntil.put(id, now + 6000);
+                    continue;
+                }
+                out.addAll(ts);
+            }
         }
         return out;
     }

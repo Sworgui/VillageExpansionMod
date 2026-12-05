@@ -46,7 +46,10 @@ final class MineHazards {
             BlockPos n = target.offset(d);
             if (isFluid(w, n)) {
                 plug(c, n);
-                signs.add(new Sign(target.toImmutable(), d));
+                if (d.getAxis().isHorizontal()) {
+                    // a placa é sinalização de contenção na PAREDE; chão e teto não levam placa
+                    signs.add(new Sign(target.toImmutable(), d));
+                }
             }
         }
         return signs;
@@ -82,18 +85,13 @@ final class MineHazards {
                 continue;
             }
             Direction wall = s.wall();
-            if (wall.getAxis().isHorizontal()) {
-                BlockState st = Blocks.OAK_WALL_SIGN.getDefaultState().with(Properties.HORIZONTAL_FACING, wall.getOpposite());
-                if (st.canPlaceAt(w, s.pos())) {
-                    w.setBlockState(s.pos(), st);
-                    done = s.pos();
-                    continue;
-                }
+            if (!wall.getAxis().isHorizontal()) {
+                continue;
             }
-            BlockState standing = Blocks.OAK_SIGN.getDefaultState()
-                    .with(Properties.ROTATION, (s.pos().getX() * 7 + s.pos().getZ() * 13) & 15);
-            if (standing.canPlaceAt(w, s.pos())) {
-                w.setBlockState(s.pos(), standing);
+            BlockState st = Blocks.OAK_WALL_SIGN.getDefaultState()
+                    .with(Properties.HORIZONTAL_FACING, wall.getOpposite());
+            if (st.canPlaceAt(w, s.pos())) {
+                w.setBlockState(s.pos(), st);
                 done = s.pos();
             }
         }

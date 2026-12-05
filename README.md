@@ -103,6 +103,11 @@ vez de cavar 100 blocos antes de aproveitar nada.
   de **pelo menos 22 blocos** de profundidade; no fundo um patamar-central de onde saem **corredores 3x4** com
   **suportes de madeira** (dois pilares de 3 blocos + viga de tábuas) a cada 4 blocos, **tochas** na altura dos
   olhos e **baús** com o loot de `abandoned_mineshaft`.
+- **Boca enfeitada**: a entrada ganha dois postes de cerca ladeando o vão, viga de tábuas por cima, tocha no alto
+  de cada poste e soleira de pedregulho — uma entrada de mina, não um buraco quadrado no chão. Falta de madeira
+  não trava nada: o acabamento é tentado de novo nas próximas passagens.
+- **Dentro dela**: molduras de madeira a cada 4 blocos (dois pilares de cerca + viga de tábuas no teto) e
+  **dormentes de tábua no piso** sob cada moldura, como os trilhos velhos das minas abandonadas.
 - **Acabamento em pedregulho**: a cada coluna escavada, os buracos da parede, do piso e do teto são fechados com
   pedregulho (o que a mina mesmo produz). Isso tapa brechas para cavernas e deixa o túnel com cara de obra feita.
   Sem pedregulho de sobra, o acabamento fica para a revisita.
@@ -122,10 +127,16 @@ vez de cavar 100 blocos antes de aproveitar nada.
 - Na fila de obras, casa vem antes de prédio de profissão, que vem antes do sino e dos caminhos.
 - **Todos os construtores usam a mesma mina**; cada um reserva um trecho por vez e, no máximo, abre novos corredores
   (ou um nível mais fundo se o minério preferido estiver abaixo).
-- **Água e lava**: antes de quebrar um bloco no subsolo, fluidos encostados nele são trocados por **pedregulho** e,
-  depois, uma **placa sem texto** é colocada no ponto.
+- **Água e lava**: antes de quebrar um bloco no subsolo, fluidos encostados nele são trocados por **pedregulho**.
+  Quando o vazamento vinha de uma **parede**, uma **placa sem texto** é pregada ali, como contenção à vista.
+  Chão e teto não levam placa.
 - Suprimentos (tochas, cercas, tábuas) são planejados antes de entrar na mina e nunca tiram da casa em construção;
   se não houver, a mina é escavada sem eles e eles são colocados numa revisita quando houver material.
+
+## Ferramentas de ferro
+Com ferro de sobra no estoque, o construtor sobe picareta, pá e machado para **ferro** antes de descer à mina
+(`ironTools`), e as ferramentas que o planejador fabrica saem no melhor material que o estoque permitir — ferro,
+depois pedra, depois madeira. Ele não sai à caça de ferro só para isso: usa o que a mina já deu.
 
 ## Subir, descer e abrir caminho
 - **Pilar de terra** (`pillarEnabled`): para alcançar o alto de uma árvore ou a parte alta de uma obra, o construtor

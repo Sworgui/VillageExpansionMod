@@ -117,6 +117,8 @@ public final class MineRecord {
     public UUID villageId;
     public BlockPos entrance = BlockPos.ORIGIN;
     public Status status = Status.ACTIVE;
+    /** A boca da mina já ganhou o acabamento (postes, viga e tochas). */
+    public boolean entranceDone;
     public final List<SegData> segs = new ArrayList<>();
     public final List<Level> levels = new ArrayList<>();
 
@@ -181,6 +183,7 @@ public final class MineRecord {
         }
         n.putLong("entrance", entrance.asLong());
         n.putString("status", status.name());
+        n.putBoolean("entranceDone", entranceDone);
         NbtList sl = new NbtList();
         for (SegData s : segs) {
             sl.add(s.toNbt());
@@ -200,6 +203,7 @@ public final class MineRecord {
             m.villageId = n.getUuid("village");
         }
         m.entrance = BlockPos.fromLong(n.getLong("entrance"));
+        m.entranceDone = n.getBoolean("entranceDone");
         try {
             m.status = Status.valueOf(n.getString("status"));
         } catch (IllegalArgumentException e) {
