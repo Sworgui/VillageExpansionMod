@@ -55,6 +55,8 @@ public final class ModConfig {
     public static boolean pathsEnabled = true;
     /** Construir também prédios de profissão (açougue, biblioteca, ferreiro...). */
     public static boolean jobHouses = true;
+    /** Distância mínima entre uma obra nova e qualquer construção da vila (casas, sino, mina, cascalheira). */
+    public static int minBuildingGap = 10;
 
     public static void load() {
         Path file = FabricLoader.getInstance().getConfigDir().resolve("villageexpansion.properties");
@@ -93,6 +95,7 @@ public final class ModConfig {
         mineTeleportFallback = bool(p, "mineTeleportFallback", mineTeleportFallback);
         pathsEnabled = bool(p, "pathsEnabled", pathsEnabled);
         jobHouses = bool(p, "jobHouses", jobHouses);
+        minBuildingGap = clamp(num(p, "minBuildingGap", minBuildingGap), 2, 48);
         save(file);
     }
 
@@ -125,6 +128,7 @@ public final class ModConfig {
         p.setProperty("mineTeleportFallback", String.valueOf(mineTeleportFallback));
         p.setProperty("pathsEnabled", String.valueOf(pathsEnabled));
         p.setProperty("jobHouses", String.valueOf(jobHouses));
+        p.setProperty("minBuildingGap", String.valueOf(minBuildingGap));
         try (Writer w = Files.newBufferedWriter(file)) {
             p.store(w, "Village Expansion");
         } catch (IOException e) {

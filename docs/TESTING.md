@@ -20,6 +20,9 @@ Cascalheira: `PitPlanTest` (cobre cada célula uma vez, só 2 camadas, células 
 inteira antes da segunda).
 
 ## Não coberto por testes automatizados
+A expansão por distância, a limpeza do terreno e a ordem da busca (`SitePlanner.evaluate`, `ClearSiteTask`,
+`GatherTask.nextArea`) também dependem do jogo e só têm verificação de sintaxe.
+
 O código de caminhos, cascalheira, replantio, prédios de profissão e retomada de obra que usa o Minecraft
 (`PathBuild`, `PathTask`, `TerrainPit`, `HouseTemplates`, `Blueprint.jobSite`, `queuePath`, `completeProject`)
 também só teve verificação de sintaxe e de tipos próprios.

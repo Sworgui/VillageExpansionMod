@@ -38,13 +38,21 @@ Para outra versão, altere `gradle.properties` e `fabric.mod.json` e corrija o q
   volta para a fila com 2 minutos de espera e é retomada (até 3 tentativas); a tag diz
   "casa incompleta: faltam N blocos". Antes disso o construtor podia ficar com "nenhuma construção necessária"
   tendo uma casa pela metade.
-- **Raio da vila**: as casas podem ser construídas até `maxVillageRadius` (80) do centro — a tag
-  "sem terreno livre dentro do raio da vila" era desse limite, antes ligado por engano ao raio de 48 da zona de
-  coleta. A zona onde nada é colhido (`villageRadius`, 48) cresce sozinha para cobrir as casas mais afastadas.
+- **A vila cresce por distância, não por raio fixo** (`minBuildingGap`, 10): um terreno serve se ficar a 10+ blocos
+  de qualquer construção vinculada à vila — casas, prédios de profissão, sino, entrada da mina e cascalheira.
+  Cada construção empurra a fronteira da busca, então a vila se expande em vez de travar num limite. A zona onde
+  nada é colhido (`villageRadius`, 48 no mínimo) acompanha o alcance real das construções, assim como a mina e a
+  cascalheira, que continuam sempre além dela.
+- **Fundação de vila nova**: enquanto não houver nenhuma obra concluída, a zona de proteção é zero — o construtor
+  prioriza o espaço para a própria casa, podendo usar as árvores do lugar onde vai fundar a vila. Antes de construir
+  ele **limpa o terreno** da obra (volume da casa + 1 de margem, só acima do nível do piso, para não abrir vala em
+  volta) e guarda tudo o que cai: a madeira e a terra do próprio terreno entram no estoque. Depois da primeira obra
+  concluída a regra normal de proteção volta a valer.
 - **Replantio**: ao derrubar uma árvore, o construtor quebra uma folha ao lado (que cairia sozinha) para pegar mudas
   e planta uma muda da mesma madeira na base do tronco.
-- **Memória de recursos**: cada vila guarda o último lugar onde conseguiu cada recurso e começa a busca por lá
-  (inclusive o criadouro de ovelhas). A tag mostra "(último local)".
+- **Memória de recursos**: a busca sempre começa no raio ao redor de onde o construtor está. Só quando não acha
+  nada ali ele vai para o último lugar onde a vila conseguiu aquele recurso (a tag mostra "(último local)") e,
+  depois disso, para os saltos de um diâmetro.
 
 ## Busca de recursos e mina (v2)
 **Terra, areia, cascalho e argila**: saem de uma **cascalheira** da vila (poço aberto de 7x7 e 2 camadas, fora da zona

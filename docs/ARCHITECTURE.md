@@ -28,7 +28,9 @@
 | Classificação moradia × profissão | `ai/Blueprint.jobSite/doorRel`, `ai/HouseTemplates.pick(..., job)` |
 | Fila de obras (casa → caminho → profissão → sino) | `BuilderController.queueNewWork/queuePath/needsJobSite` |
 | Retomada de obra incompleta | `BuilderController.completeProject`, `Project.retries` |
-| Zona de coleta que cresce com a vila | `BuilderController.zoneRadius` |
+| Zona de coleta que cresce com a vila | `BuilderController.zoneRadius`, `SitePlanner.spread` |
+| Expansão por distância entre construções | `SitePlanner.evaluate(..., keepAway)`, `SiteSearchTask.searchLimit` |
+| Fundação de vila (zona zero) e limpeza do terreno | `BuilderController.founding`, `ClearSiteTask`, `Project.cleared` |
 | Memória do último local de cada recurso | `VillageRecord.lastResource`, `recall/remember` |
 | Replantio e colheita de folhas | `BuilderController.harvestLeafNear/replantIfTreeGone` |
 | Afloramento (não cavar para baixo) e desenterro | `ai/ResourceFinder.outcrop`, `BuilderController.buried/unstick` |

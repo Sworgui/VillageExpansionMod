@@ -32,13 +32,14 @@ final class MineSite {
         return "mineseg:" + m.id + ":" + seg;
     }
 
-    /** Distância mínima da entrada ao centro da vila: nunca dentro da zona das casas. */
-    static int minDistance() {
-        return Math.max(ModConfig.mineMinDistance, ModConfig.villageRadius + 14);
+    /** Distância mínima da entrada ao centro da vila: nunca dentro da zona das casas, que cresce com a vila. */
+    static int minDistance(BuilderSavedData data, VillageRecord vil) {
+        int spread = SitePlanner.spread(data, vil);
+        return Math.max(ModConfig.mineMinDistance, Math.max(ModConfig.villageRadius, spread) + 14);
     }
 
-    static int maxDistance() {
-        return Math.max(ModConfig.mineMaxDistance, minDistance() + 20);
+    static int maxDistance(BuilderSavedData data, VillageRecord vil) {
+        return Math.max(ModConfig.mineMaxDistance, minDistance(data, vil) + 20);
     }
 
     /** {x, feetY, z, dir} da entrada, ou null se não houver terreno adequado. */
@@ -46,7 +47,8 @@ final class MineSite {
         long seed = vil.id.getLeastSignificantBits();
         int steps = 3;
         for (int s = 0; s < steps; s++) {
-            int dist = minDistance() + (maxDistance() - minDistance()) * s / (steps - 1);
+            int lo = minDistance(data, vil);
+            int dist = lo + (maxDistance(data, vil) - lo) * s / (steps - 1);
             int offset = (int) Math.floorMod(seed, 15L);
             for (int a = 0; a < 24; a++) {
                 double ang = Math.toRadians(a * 15 + offset);

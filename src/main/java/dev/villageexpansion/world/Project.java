@@ -40,6 +40,8 @@ public final class Project {
     public int retries;
     /** Já foi tentado um caminho ligando esta obra à vila (dá certo ou não, não se tenta de novo). */
     public boolean pathDone;
+    /** O terreno da obra já foi limpo (árvores e vegetação retiradas, com os recursos aproveitados). */
+    public boolean cleared;
     /** Células do caminho (projetos PATH), em ordem; o BitSet done indexa esta lista. */
     public final java.util.List<BlockPos> path = new java.util.ArrayList<>();
     public final BitSet done = new BitSet();
@@ -94,6 +96,7 @@ public final class Project {
         n.putBoolean("woodLocked", woodLocked);
         n.putInt("retries", retries);
         n.putBoolean("pathDone", pathDone);
+        n.putBoolean("cleared", cleared);
         if (!path.isEmpty()) {
             long[] cells = new long[path.size()];
             for (int i = 0; i < cells.length; i++) {
@@ -135,6 +138,7 @@ public final class Project {
         p.woodLocked = n.getBoolean("woodLocked");
         p.retries = n.getInt("retries");
         p.pathDone = n.getBoolean("pathDone");
+        p.cleared = n.getBoolean("cleared");
         for (long c : n.getLongArray("path")) {
             p.path.add(BlockPos.fromLong(c));
         }

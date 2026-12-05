@@ -100,8 +100,9 @@ final class TerrainPit {
     }
 
     private static BlockPos find(ServerWorld w, BuilderSavedData data, VillageRecord vil) {
-        int min = ModConfig.villageRadius + 8;
-        int max = ModConfig.villageRadius + 40;
+        int base = Math.max(ModConfig.villageRadius, SitePlanner.spread(data, vil));
+        int min = base + 8;
+        int max = base + 40;
         long seed = vil.id.getMostSignificantBits();
         for (int dist = min; dist <= max; dist += 6) {
             int offset = (int) Math.floorMod(seed + dist, 20L);

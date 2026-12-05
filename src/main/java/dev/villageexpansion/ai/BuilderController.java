@@ -365,6 +365,9 @@ public final class BuilderController {
             completeProject(now);
             return;
         }
+        if ((p.kind == Project.Kind.HOUSE || p.kind == Project.Kind.JOB) && !p.cleared) {
+            tasks.add(new ClearSiteTask());
+        }
         goalText = switch (p.kind) {
             case BELL -> "sino da vila";
             case JOB -> "casa de profissão";
@@ -395,7 +398,7 @@ public final class BuilderController {
         }
         BlockPos p = v.getBlockPos();
         for (VillageRecord o : data.villages()) {
-            if (o.center.isWithinDistance(p, ModConfig.maxVillageRadius * 1.5)) {
+            if (o.center.isWithinDistance(p, Math.max(ModConfig.maxVillageRadius * 1.5, villageSpread(o) + 32.0))) {
                 rec.villageId = o.id;
                 data.markDirty();
                 return o;
@@ -599,7 +602,7 @@ public final class BuilderController {
     }
 
     private UUID pickResident(VillageRecord vil, long now) {
-        Box box = new Box(vil.center).expand(ModConfig.maxVillageRadius);
+        Box box = new Box(vil.center).expand(Math.max(ModConfig.maxVillageRadius, villageSpread(vil) + 32));
         List<VillagerEntity> vs = world.getEntitiesByClass(VillagerEntity.class, box, e -> e.isAlive() && !e.isBaby());
         vs.sort(Comparator.comparingDouble((VillagerEntity e) -> e == v ? -1 : e.squaredDistanceTo(Vec3d.ofCenter(vil.center))));
         List<Project> projects = data.projectsOf(vil.id);
@@ -1255,23 +1258,51 @@ public final class BuilderController {
 
     // ------------------------------------------------------------------ zona da vila, memória e segurança
 
+    /** Até onde as construções da vila chegam (0 numa vila que ainda não tem nada construído). */
+    int villageSpread(VillageRecord vil) {
+        return SitePlanner.spread(data, vil);
+    }
+
+    /** Vila recém-fundada: nada construído ainda e sem sino. */
+    boolean founding(VillageRecord vil) {
+        if (vil.hasBell) {
+            return false;
+        }
+        for (Project p : data.projectsOf(vil.id)) {
+            if (p.kind != Project.Kind.PATH && p.status == Project.Status.COMPLETED) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Pontos que uma obra nova precisa respeitar além das outras obras: entrada da mina e cascalheira. */
+    List<BlockPos> keepAway(VillageRecord vil) {
+        List<BlockPos> out = new ArrayList<>();
+        MineRecord m = data.mineOf(vil.id);
+        if (m != null) {
+            out.add(m.entrance);
+        }
+        if (vil.pit != null) {
+            out.add(TerrainPit.centre(vil));
+        }
+        return out;
+    }
+
     /**
      * Raio da zona da vila: nada dentro dele é colhido. Cresce junto com a vila, então uma casa construída
-     * a 70 blocos do centro também fica protegida (o valor de config é só o mínimo).
+     * longe do centro também fica protegida (o valor de config é só o mínimo).
+     *
+     * <p>Numa vila recém-fundada a zona é zero: o construtor precisa do espaço e da madeira do próprio lugar
+     * onde vai erguer a primeira casa. Da primeira obra concluída em diante a regra normal passa a valer.
      */
     int zoneRadius(VillageRecord vil) {
-        int r = ModConfig.villageRadius;
-        for (Project p : data.projectsOf(vil.id)) {
-            if (p.kind == Project.Kind.PATH || p.status == Project.Status.ABANDONED) {
-                continue;
-            }
-            int dx = Math.max(Math.abs(p.origin.getX() - vil.center.getX()),
-                    Math.abs(p.origin.getX() + p.sizeX - vil.center.getX()));
-            int dz = Math.max(Math.abs(p.origin.getZ() - vil.center.getZ()),
-                    Math.abs(p.origin.getZ() + p.sizeZ - vil.center.getZ()));
-            r = Math.max(r, (int) Math.ceil(Math.hypot(dx, dz)) + 8);
+        if (founding(vil)) {
+            return 0;
         }
-        return Math.min(r, ModConfig.maxVillageRadius + 24);
+        int r = Math.max(ModConfig.villageRadius, villageSpread(vil) + 8);
+        return Math.min(r, Math.max(ModConfig.villageRadius,
+                ModConfig.surfaceMaxDistance - 2 * ModConfig.surfaceSearchRadius));
     }
 
     /** Último lugar onde a vila obteve esse recurso, se ainda fizer sentido usá-lo como atalho. */
@@ -1461,6 +1492,21 @@ public final class BuilderController {
             targetText = resident != null ? resident.toString().substring(0, 8) : "vila";
         }
 
+        /**
+         * Até onde procurar: a vila não tem raio fixo, ela cresce. O limite acompanha o que já foi construído,
+         * com o valor de config como piso.
+         */
+        private int searchLimit() {
+            int buildings = 0;
+            for (Project p : data.projectsOf(vil.id)) {
+                if (p.kind != Project.Kind.PATH && (p.active() || p.status == Project.Status.COMPLETED)) {
+                    buildings++;
+                }
+            }
+            int byGrowth = villageSpread(vil) + 3 * ModConfig.minBuildingGap + 12 * Math.min(buildings, 8);
+            return Math.max(ModConfig.maxVillageRadius, byGrowth);
+        }
+
         @Override
         Result tick() {
             long now = world.getTime();
@@ -1474,9 +1520,9 @@ public final class BuilderController {
                 }
                 int idx = cursor++;
                 int ringRadius = 9 + (1 + idx / 8) * 7;
-                if (ringRadius > ModConfig.maxVillageRadius) {
-                    lastError = "sem terreno plano e livre até " + ModConfig.maxVillageRadius
-                            + " blocos do centro da vila";
+                if (ringRadius > searchLimit()) {
+                    lastError = "sem terreno plano a " + ModConfig.minBuildingGap
+                            + "+ blocos das construções da vila (procurei até " + searchLimit() + ")";
                     return Result.FAILED;
                 }
                 BlockPos c = SitePlanner.candidate(vil.center, idx, seed);
@@ -1495,7 +1541,7 @@ public final class BuilderController {
                 if (b0 == null) {
                     continue;
                 }
-                BlockPos origin = SitePlanner.evaluate(world, cc, b0, existing);
+                BlockPos origin = SitePlanner.evaluate(world, cc, b0, existing, keepAway(vil));
                 if (origin == null) {
                     continue;
                 }
@@ -1524,6 +1570,147 @@ public final class BuilderController {
     }
 
     /**
+     * Limpa o terreno da obra antes de construir: árvores, vegetação e saliências dentro do volume da casa
+     * (mais 1 bloco de margem) saem, e tudo o que cai vai para o estoque — é a madeira e a terra do próprio
+     * terreno sendo aproveitada. Ao fundar uma vila, isso é o que garante espaço para a primeira casa.
+     */
+    final class ClearSiteTask extends Task {
+        int cursor;
+        int sx;
+        int sz;
+        int sy;
+        MineSession cutting;
+        long travelSince;
+        int skipped;
+
+        @Override
+        BuilderState state() {
+            return BuilderState.GATHERING_RESOURCE;
+        }
+
+        @Override
+        void start() {
+            goalText = "limpar o terreno da obra";
+            targetText = "obra";
+            sx = project.sizeX + 2;
+            sz = project.sizeZ + 2;
+            sy = Math.min(project.sizeY + 2, 14);
+        }
+
+        @Override
+        void abort() {
+            if (cutting != null) {
+                cutting.cleanup();
+            }
+        }
+
+        /** Posições de cima para baixo: derrubar a árvore do topo evita blocos flutuando. */
+        private BlockPos posAt(int i) {
+            int perLayer = sx * sz;
+            int layer = i / perLayer;
+            int k = i % perLayer;
+            int y = project.origin.getY() + sy - layer; // de cima para baixo, sem mexer no nível do piso
+            return new BlockPos(project.origin.getX() - 1 + k % sx, y, project.origin.getZ() - 1 + k / sx);
+        }
+
+        private boolean clearable(BlockState s) {
+            return s.isIn(BlockTags.LOGS) || s.isIn(BlockTags.LEAVES) || Natural.diggable(s)
+                    || s.isReplaceable() && s.getFluidState().isEmpty();
+        }
+
+        @Override
+        Result tick() {
+            if (project == null || bp == null) {
+                return Result.DONE;
+            }
+            long now = world.getTime();
+            setState(BuilderState.GATHERING_RESOURCE);
+            if (cutting != null) {
+                MineSession.Result r = cutting.tick();
+                targetText = "limpando (" + (int) cutting.percent() + "%)";
+                if (r == MineSession.Result.RUNNING) {
+                    return Result.RUNNING;
+                }
+                BlockPos t = cutting.target;
+                boolean cut = r == MineSession.Result.DONE;
+                cutting.cleanup();
+                cutting = null;
+                if (!cut) {
+                    skipped++;
+                }
+                if (cut && world.getBlockState(t).isAir()) {
+                    harvestLeafNear(t);
+                }
+                return Result.RUNNING;
+            }
+            int total = sx * sz * sy;
+            int budget = 0;
+            while (cursor < total) {
+                BlockPos p = posAt(cursor);
+                if (!world.getChunkManager().isChunkLoaded(p.getX() >> 4, p.getZ() >> 4)) {
+                    cursor++;
+                    continue;
+                }
+                BlockState s = world.getBlockState(p);
+                if (s.isAir() || !clearable(s)) {
+                    cursor++;
+                    if (++budget >= 400) {
+                        return Result.RUNNING; // varredura em lotes: nunca trava o tick do servidor
+                    }
+                    continue;
+                }
+                double reach = ModConfig.buildReach;
+                if (v.getEyePos().squaredDistanceTo(Vec3d.ofCenter(p)) > reach * reach) {
+                    if (s.getHardness(world, p) <= 0f) {
+                        // mato/flor longe: vai até lá (ou desiste e segue)
+                        BlockPos stand = Stand.find(world, v, p, reach, false, true, Set.of(), 3);
+                        if (stand == null) {
+                            cursor++;
+                            continue;
+                        }
+                        if (travelSince == 0) {
+                            travelSince = now;
+                        }
+                        nav.go(stand, 1.6, now);
+                        if (now - travelSince > ModConfig.navTimeoutTicks) {
+                            travelSince = 0;
+                            cursor++;
+                        }
+                        return Result.RUNNING;
+                    }
+                    cutting = new MineSession(BuilderController.this, p, s.getBlock(), true); // ele mesmo caminha
+                    cursor++;
+                    travelSince = 0;
+                    return Result.RUNNING;
+                }
+                travelSince = 0;
+                nav.clear();
+                if (s.getHardness(world, p) <= 0f) {
+                    for (ItemStack d : Block.getDroppedStacks(s, world, p, world.getBlockEntity(p), v,
+                            v.getMainHandStack())) {
+                        receive(Tools.idOf(d), d.getCount());
+                    }
+                    world.breakBlock(p, false, v);
+                    cursor++;
+                    progress();
+                    if (++budget >= 4) {
+                        return Result.RUNNING;
+                    }
+                    continue;
+                }
+                cutting = new MineSession(BuilderController.this, p, s.getBlock(), true);
+                cursor++;
+                return Result.RUNNING;
+            }
+            project.cleared = true;
+            data.markDirty();
+            ModConfig.LOG.info("Terreno da obra {} limpo ({} blocos ignorados)", project.id, skipped);
+            progress();
+            return Result.DONE;
+        }
+    }
+
+    /**
      * Coleta um item do mundo. Na superfície: busca num raio (padrão 30) ao redor de onde o construtor está, ignorando
      * a zona da vila; se não achar, anda um diâmetro em linha reta e busca de novo. Terra, areia, cascalho e argila
      * saem da cascalheira da vila (um poço só, em vez de buracos espalhados). Pedra e minérios só são coletados na
@@ -1548,6 +1735,7 @@ public final class BuilderController {
         int cz;
         boolean centered;
         int hops;
+        boolean recallTried;
         final List<int[]> searched = new ArrayList<>();
         Walker hopWalk;
         int[] hopTarget;
@@ -1772,13 +1960,9 @@ public final class BuilderController {
             if (mine == null) {
                 setState(BuilderState.SEARCHING_RESOURCE);
                 if (!centered) {
-                    BlockPos remembered = recall(vil, item);
-                    cx = remembered != null ? remembered.getX() : v.getBlockX();
-                    cz = remembered != null ? remembered.getZ() : v.getBlockZ();
-                    if (remembered != null) {
-                        lastFound = remembered;
-                        targetText = shortId(item) + " (último local)";
-                    }
+                    // sempre começa onde o villager está; o último local conhecido é o primeiro destino depois
+                    cx = v.getBlockX();
+                    cz = v.getBlockZ();
                     searched.add(new int[]{cx, cz});
                     centered = true;
                 }
@@ -1864,6 +2048,21 @@ public final class BuilderController {
          */
         private Result nextArea(VillageRecord vil, long now) {
             int radius = ModConfig.surfaceSearchRadius;
+            if (!recallTried) {
+                // a área atual não tinha nada: o atalho é o último lugar onde a vila conseguiu esse recurso
+                recallTried = true;
+                BlockPos r = recall(vil, item);
+                if (r != null && Math.hypot(r.getX() - cx, r.getZ() - cz) > radius * 0.75) {
+                    BlockPos g = groundPoint(r.getX(), r.getZ());
+                    if (g != null) {
+                        hopTarget = new int[]{r.getX(), r.getZ()};
+                        hopWalk = new Walker(surfacePoints(v.getBlockPos(), g), false);
+                        targetText = shortId(item) + " (último local)";
+                        progress();
+                        return Result.RUNNING;
+                    }
+                }
+            }
             boolean viaMine = minable() && ModConfig.mineEnabled && !surfaceOnly;
             int maxHops = viaMine ? Math.min(ModConfig.surfaceMaxHops, 2) : ModConfig.surfaceMaxHops;
             while (hops < maxHops) {
@@ -1928,9 +2127,8 @@ public final class BuilderController {
             if (sheep == null || !sheep.isAlive() || sheep.isSheared()) {
                 setState(BuilderState.SEARCHING_RESOURCE);
                 if (!centered) {
-                    BlockPos remembered = recall(vil, item);
-                    cx = remembered != null ? remembered.getX() : v.getBlockX();
-                    cz = remembered != null ? remembered.getZ() : v.getBlockZ();
+                    cx = v.getBlockX();
+                    cz = v.getBlockZ();
                     searched.add(new int[]{cx, cz});
                     centered = true;
                 }

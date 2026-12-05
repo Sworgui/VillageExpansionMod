@@ -1,7 +1,11 @@
 package dev.villageexpansion.ai;
 
+import dev.villageexpansion.config.ModConfig;
+import dev.villageexpansion.world.BuilderSavedData;
 import dev.villageexpansion.world.Project;
+import dev.villageexpansion.world.VillageRecord;
 import java.util.Collection;
+import java.util.List;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.registry.tag.BlockTags;
@@ -13,6 +17,22 @@ import net.minecraft.world.Heightmap;
 /** Escolha de terreno: espiral ao redor do centro da vila, plano, firme, sem água e sem sobrepor outros projetos. */
 final class SitePlanner {
     private SitePlanner() {
+    }
+
+    /** Até onde as construções da vila chegam, a partir do centro (0 se nada foi construído ainda). */
+    static int spread(BuilderSavedData data, VillageRecord vil) {
+        int r = 0;
+        for (Project p : data.projectsOf(vil.id)) {
+            if (p.kind == Project.Kind.PATH || p.status == Project.Status.ABANDONED) {
+                continue;
+            }
+            int dx = Math.max(Math.abs(p.origin.getX() - vil.center.getX()),
+                    Math.abs(p.origin.getX() + p.sizeX - vil.center.getX()));
+            int dz = Math.max(Math.abs(p.origin.getZ() - vil.center.getZ()),
+                    Math.abs(p.origin.getZ() + p.sizeZ - vil.center.getZ()));
+            r = Math.max(r, (int) Math.ceil(Math.hypot(dx, dz)));
+        }
+        return r;
     }
 
     static BlockPos candidate(BlockPos center, int index, long seed) {
@@ -67,8 +87,13 @@ final class SitePlanner {
         return true;
     }
 
-    /** Origem (canto mínimo) do projeto se o terreno servir; null caso contrário. */
-    static BlockPos evaluate(ServerWorld w, BlockPos center, Blueprint bp, Collection<Project> existing) {
+    /**
+     * Origem (canto mínimo) do projeto se o terreno servir; null caso contrário. A vila cresce por distância:
+     * a obra nova precisa ficar a {@code ModConfig.minBuildingGap} blocos de qualquer construção da vila
+     * ({@code existing}) e dos pontos em {@code keepAway} (entrada da mina, cascalheira).
+     */
+    static BlockPos evaluate(ServerWorld w, BlockPos center, Blueprint bp, Collection<Project> existing,
+                             List<BlockPos> keepAway) {
         int sx = bp.sizeX;
         int sz = bp.sizeZ;
         int ox = center.getX() - sx / 2;
@@ -94,15 +119,23 @@ final class SitePlanner {
             return null;
         }
         BlockPos origin = new BlockPos(ox, min, oz);
+        int gap = ModConfig.minBuildingGap;
+        Project probe = new Project(java.util.UUID.randomUUID());
+        probe.origin = origin;
+        probe.sizeX = sx;
+        probe.sizeZ = sz;
         for (Project o : existing) {
-            if (o.status != Project.Status.ABANDONED) {
-                Project probe = new Project(java.util.UUID.randomUUID());
-                probe.origin = origin;
-                probe.sizeX = sx;
-                probe.sizeZ = sz;
-                if (probe.overlaps(o, 3)) {
-                    return null;
-                }
+            if (o.status == Project.Status.ABANDONED || o.kind == Project.Kind.PATH) {
+                continue; // caminhos encostam nas casas de propósito
+            }
+            if (probe.overlaps(o, gap)) {
+                return null;
+            }
+        }
+        for (BlockPos k : keepAway) {
+            if (k.getX() >= ox - gap && k.getX() <= ox + sx + gap
+                    && k.getZ() >= oz - gap && k.getZ() <= oz + sz + gap) {
+                return null;
             }
         }
         return origin;
