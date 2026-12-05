@@ -75,19 +75,25 @@ public final class Report {
         return "na fila";
     }
 
+    /** Vila mais próxima de {@code at}, ou nulo se não houver nenhuma. */
+    private static VillageRecord nearest(BuilderSavedData data, BlockPos at) {
+        VillageRecord best = null;
+        double bestDist = Double.MAX_VALUE;
+        for (VillageRecord v : data.villages()) {
+            double d = v.center.getSquaredDistance(at);
+            if (d < bestDist) {
+                bestDist = d;
+                best = v;
+            }
+        }
+        return best;
+    }
+
     /** Relatório da vila mais próxima de {@code at}. */
     public static List<String> build(ServerWorld world, BlockPos at) {
         List<String> out = new ArrayList<>();
         BuilderSavedData data = BuilderSavedData.get(world);
-        VillageRecord vil = null;
-        double best = Double.MAX_VALUE;
-        for (VillageRecord v : data.villages()) {
-            double d = v.center.getSquaredDistance(at);
-            if (d < best) {
-                best = d;
-                vil = v;
-            }
-        }
+        VillageRecord vil = nearest(data, at);
         if (vil == null) {
             out.add("H|0|0|-");
             return out;

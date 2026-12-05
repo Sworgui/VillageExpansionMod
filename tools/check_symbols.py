@@ -5,6 +5,7 @@
    declarado no próprio arquivo, no mesmo pacote ou em java.lang.
 2) tipo de retorno: 'Alvo x = MinhaClasse.metodo(...)' confere com o retorno declarado do método.
 3) número de argumentos nas chamadas 'MinhaClasse.metodo(...)'.
+4) lambda usando variável local que é atribuída mais de uma vez (tem de ser efetivamente final).
 
 Uso: python3 tools/check_symbols.py .     (saída 0 = limpo)
 """
@@ -60,6 +61,50 @@ for f in FILES:
             ret_types[top][name] = None      # sobrecarga ambígua: não checa
         else:
             ret_types[top].setdefault(name, rt)
+
+def method_bodies(code):
+    """(corpo, linha inicial) de cada método/construtor, por casamento de chaves."""
+    out = []
+    for m in re.finditer(r'^[ \t]{4}(?:[\w@<>\[\], .]*?)\b(\w+)\s*\([^;{]*\)\s*(?:throws [\w, .]+)?\{', code, re.M):
+        i = code.index('{', m.start())
+        depth, k = 0, i
+        while k < len(code):
+            if code[k] == '{':
+                depth += 1
+            elif code[k] == '}':
+                depth -= 1
+                if depth == 0:
+                    break
+            k += 1
+        out.append((code[i:k], code[:i].count('\n') + 1))
+    return out
+
+
+def lambda_spans(body):
+    """(texto, deslocamento) de cada lambda: do '->' até o fim da expressão."""
+    out = []
+    for m in re.finditer(r'->', body):
+        # 'case X ->' e 'default ->' de switch não são lambda
+        back = body[max(0, m.start() - 220):m.start()]
+        cut = max(back.rfind(';'), back.rfind('{'), back.rfind('}'), back.rfind('\n'))
+        if re.search(r'\b(case|default)\b', back[cut + 1:]):
+            continue
+        k = m.end()
+        depth = 0
+        while k < len(body):
+            ch = body[k]
+            if ch in '([{':
+                depth += 1
+            elif ch in ')]}':
+                if depth == 0:
+                    break
+                depth -= 1
+            elif ch == ';' and depth == 0:
+                break
+            k += 1
+        out.append((body[m.end():k], m.start()))
+    return out
+
 
 problems = []
 
@@ -162,6 +207,41 @@ for f in FILES:
             problems.append(('ARGS', f'{f}:{line}',
                              f'{cls}.{meth}({n} args) mas declarado com {sorted(known_n)}'))
 
+    # 4) lambda usando local não efetivamente final
+    for mb in method_bodies(code):
+        body, base_line = mb
+        # locais: 'Tipo nome = ...' / 'Tipo nome;'
+        locals_ = {}
+        for d in re.finditer(r'(?<![.\w])(?:final\s+)?([A-Z]\w*(?:<[^;=()\n]*?>)?|int|long|double|float|boolean|char|byte|short)'
+                             r'\s+(\w+)\s*(=|;)', body):
+            if d.group(1) == 'return':
+                continue
+            locals_[d.group(2)] = 1 if d.group(3) == '=' else 0
+        if not locals_:
+            continue
+        for name in list(locals_):
+            # atribuições posteriores: nome = (não ==, não >=, <=, !=, +=…)
+            extra = len(re.findall(r'(?<![.\w=!<>+\-*/%&|^])' + re.escape(name) + r'\s*=(?!=)', body))
+            compound = len(re.findall(re.escape(name) + r'\s*(?:\+\+|--|[+\-*/%&|^]=)', body))
+            locals_[name] = extra + compound
+        mutated = {n for n, c in locals_.items() if c >= 2}
+        if not mutated:
+            continue
+        for lam in lambda_spans(body):
+            text, off = lam
+            inner = set(re.findall(r'(?<![.\w])(?:[A-Z]\w*(?:<[^;=()\n]*?>)?|int|long|double|float|boolean|char|byte|short)'
+                                   r'\s+(\w+)\s*(?:=|;|:)', text))
+            for n in mutated:
+                if n in inner:
+                    continue        # declarado dentro da própria lambda
+                if re.search(r'(?<![.\w])' + re.escape(n) + r'\s*=(?!=)', body[:off]) is None \
+                        and re.search(r'(?<![.\w])' + re.escape(n) + r'\b', body[:off]) is None:
+                    continue        # nem existe antes da lambda
+                if re.search(r'(?<![.\w])' + re.escape(n) + r'(?![\w])', text):
+                    line = base_line + body[:off].count('\n')
+                    problems.append(('LAMBDA', f'{f}:{line}',
+                                     f"lambda usa '{n}', que recebe {locals_[n]} atribuições"))
+
 imp = [p for p in problems if p[0] == 'IMPORT']
 ret = [p for p in problems if p[0] == 'RETORNO']
 print(f'--- imports suspeitos: {len(imp)}')
@@ -173,5 +253,9 @@ for _, f, t in ret:
 arg = [p for p in problems if p[0] == 'ARGS']
 print(f'--- nº de argumentos divergente: {len(arg)}')
 for _, f, t in arg:
+    print(f'  {f.split("villageexpansion/")[-1]}: {t}')
+lam = [p for p in problems if p[0] == 'LAMBDA']
+print(f'--- lambda com local não final: {len(lam)}')
+for _, f, t in lam:
     print(f'  {f.split("villageexpansion/")[-1]}: {t}')
 sys.exit(1 if problems else 0)

@@ -255,8 +255,8 @@ de fora de propósito — com o motivo.
   trabalho, ele arruma outra em vez de travar.
 
 ## Verificar antes de compilar
-`python3 tools/check_symbols.py .` acha import faltando, tipo de retorno e número de argumentos errados nas
-chamadas do próprio mod — os erros que o javac sem os jars do Minecraft não mostra. `docs/TESTING.md` explica o
+`python3 tools/check_symbols.py .` acha import faltando, tipo de retorno, número de argumentos e lambda usando
+variável não final nas chamadas do próprio mod — os erros que o javac sem os jars do Minecraft não mostra. `docs/TESTING.md` explica o
 que ele pega e o que só o build pega.
 
 ## Estrutura

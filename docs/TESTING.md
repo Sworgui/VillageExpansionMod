@@ -32,14 +32,18 @@ Galactic determinísticas e estáveis, obra rara custa mais redstone, todo id co
 
 ## Verificação sem o Minecraft (`tools/check_symbols.py`)
 O javac local não tem os jars do Minecraft, então "cannot find symbol" aparece para *toda* classe do jogo — e um
-**import que falta** se esconde exatamente aí. Foi o que deixou passar `SoundEvents` sem import e
-`List<Sign> = MineHazards.prepare(...)` (que devolve `Prep`). O script confere três coisas sem precisar compilar:
+**import que falta** se esconde exatamente aí. Pior: quando o corpo de um método usa um tipo do jogo que não resolve, o javac **para de relatar** os outros
+erros daquele trecho. Foi assim que passaram três erros seguidos: `SoundEvents` sem import,
+`List<Sign> = MineHazards.prepare(...)` (que devolve `Prep`) e `vil` capturado por lambda sem ser efetivamente
+final. O script confere quatro coisas sem precisar compilar:
 
 1. **import faltando** — todo tipo com inicial maiúscula usado no arquivo tem de estar importado, declarado ali,
    no mesmo pacote ou em `java.lang`;
 2. **tipo de retorno** — em `Alvo x = MinhaClasse.metodo(...)`, compara com o retorno declarado do método
    (ignora encadeamento `.get(0)` e ternário, que mudam o tipo final);
-3. **número de argumentos** — nas chamadas `MinhaClasse.metodo(...)` com o que foi declarado (pula varargs).
+3. **número de argumentos** — nas chamadas `MinhaClasse.metodo(...)` com o que foi declarado (pula varargs);
+4. **lambda com local não final** — variável local atribuída duas vezes e usada dentro de uma lambda (ignora
+   declaração dentro da própria lambda e `case X ->` de switch, que não é lambda).
 
 ```
 python3 tools/check_symbols.py .     # 0 = limpo

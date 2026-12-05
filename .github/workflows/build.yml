@@ -24,7 +24,7 @@ jobs:
         with:
           gradle-version: 8.10.2
 
-      - name: Conferir símbolos (import, retorno, nº de argumentos)
+      - name: Conferir símbolos (import, retorno, argumentos, lambda)
         run: python3 tools/check_symbols.py .
 
       - name: Clean, test e build
