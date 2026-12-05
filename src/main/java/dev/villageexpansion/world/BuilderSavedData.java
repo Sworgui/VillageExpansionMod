@@ -1,6 +1,7 @@
 package dev.villageexpansion.world;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -45,6 +46,7 @@ public final class BuilderSavedData extends PersistentState {
     }
 
     public void put(Project p) {
+        bumpCache();
         projects.put(p.id, p);
         markDirty();
     }
@@ -71,14 +73,48 @@ public final class BuilderSavedData extends PersistentState {
         return projects.values();
     }
 
+    /** Cache por vila: projectsOf é chamado em laços quentes (zona de coleta, vizinhança de obra). */
+    private final transient Map<UUID, List<Project>> byVillage = new HashMap<>();
+    private transient int cacheStamp = -1;
+    private transient int stamp;
+
     public List<Project> projectsOf(UUID villageId) {
+        if (villageId == null) {
+            return List.of();
+        }
+        if (cacheStamp != stamp) {
+            byVillage.clear();
+            cacheStamp = stamp;
+        }
+        List<Project> hit = byVillage.get(villageId);
+        if (hit != null) {
+            return hit;
+        }
         List<Project> out = new ArrayList<>();
         for (Project p : projects.values()) {
-            if (villageId != null && villageId.equals(p.villageId)) {
+            if (villageId.equals(p.villageId)) {
                 out.add(p);
             }
         }
-        return out;
+        List<Project> view = java.util.Collections.unmodifiableList(out);
+        byVillage.put(villageId, view);
+        return view;
+    }
+
+    /** Qualquer mudança em projetos invalida o cache. */
+    private void bumpCache() {
+        stamp++;
+    }
+
+    /** Remove obras abandonadas antigas: elas não voltam e só incham o save. */
+    public int pruneAbandoned() {
+        int before = projects.size();
+        projects.values().removeIf(p -> p.status == Project.Status.ABANDONED);
+        if (projects.size() != before) {
+            bumpCache();
+            markDirty();
+        }
+        return before - projects.size();
     }
 
     public BuilderRecord builder(UUID id) {

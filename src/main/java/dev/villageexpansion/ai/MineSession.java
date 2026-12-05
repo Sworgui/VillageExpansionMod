@@ -142,7 +142,16 @@ final class MineSession {
             return Result.RUNNING;
         }
         // quebra (no subsolo, antes veda água/lava encostadas e depois deixa uma placa sem texto)
-        List<MineHazards.Sign> signs = MineHazards.underground(w, cur) ? MineHazards.prepare(c, cur) : List.of();
+        List<MineHazards.Sign> signs = List.of();
+        if (MineHazards.underground(w, cur)) {
+            MineHazards.Prep prep = MineHazards.prepare(c, cur);
+            if (!prep.ok()) {
+                failReason = "sem material para vedar a água";
+                cleanup();
+                return Result.FAILED;
+            }
+            signs = prep.signs();
+        }
         List<ItemStack> drops = harvest && wantDrops
                 ? Block.getDroppedStacks(cs, w, cur, w.getBlockEntity(cur), v, hand) : List.of();
         w.breakBlock(cur, false, v);

@@ -56,6 +56,9 @@ Para outra versão, altere `gradle.properties` e `fabric.mod.json` e corrija o q
   concluída a regra normal de proteção volta a valer.
 - **Replantio**: ao derrubar uma árvore, o construtor quebra uma folha ao lado (que cairia sozinha) para pegar mudas
   e planta uma muda da mesma madeira na base do tronco.
+- A varredura **acompanha onde o villager está**: se ele se afasta do ponto de partida (caminhada falhou, susto,
+  teletransporte), a busca recomeça de onde ele está em vez de continuar varrendo anéis em volta de um ponto
+  distante. Um último local em chunk não carregado é ignorado pela busca daquela vez, pelo mesmo motivo.
 - **Memória de recursos**: existindo um **último local** daquele recurso, o construtor vai até lá e procura mais
   por ali (a tag mostra "(último local)"); cada coleta na superfície atualiza esse ponto. Sem último local, o raio
   parte da posição atual. Se não achar nada no ponto de partida, seguem os saltos de um diâmetro. Para os recursos
@@ -170,6 +173,71 @@ não está por perto nem tem receita. Era isso que faltava no caso do *red sand*
 - **Casas de outros mods**: `data/<ns>/villageexpansion/house_templates/*.json`
   `{"style":"desert","templates":["meumod:village/desert/houses/casa_1"]}`
 - **Ferramentas fora do padrão**: `ToolRules.registerTool(...)`.
+
+## Interação com o jogador (v4)
+
+### Mesa do Construtor: relatório da vila
+Clique com a mão vazia na Mesa do Construtor para abrir o **relatório** (só leitura, não pausa o jogo):
+
+- uma linha de cabeçalho com obras pendentes, construtores e se a vila tem mina;
+- uma **lista de obras em ordem de prioridade** (casas primeiro, depois prédios de profissão, sino e caminhos;
+  dentro do mesmo tipo, as mais perto do centro da vila na frente; concluídas no fim), cada uma com o
+  **ícone representativo** da construção (tábua, bancada, bigorna, sino…), o nome, `colocados/total` e uma barra;
+- obras encomendadas por um jogador levam um **rosto no canto** — passe o mouse para ver "Encomendado por <nome>";
+- **clique numa obra** para abrir, logo abaixo dela, a lista dos construtores que trabalham nela e a tarefa atual
+  de cada um ("Procurando: Oak Log (raio 46)", "Minerando", "Construindo"…). Clique de novo para fechar.
+
+Cada Mesa do Construtor sustenta no máximo **3 construtores** (`buildersPerTable`).
+
+### Comércio
+O construtor é um villager com profissão, então ele **negocia como qualquer outro** — e a tela de troca mostra,
+embaixo dela, **"Estava fazendo: <tarefa>"**. Enquanto a tela está aberta o construtor para o que estava fazendo
+(regra vanilla de `hasCustomer`) e retoma depois.
+
+| Nível | O que faz |
+|---|---|
+| Aprendiz | Compra pilhas de material (deepslate, areia, carvão, ferro) por esmeralda |
+| Oficial | Vende tochas, picareta de pedra, andaime |
+| Perito | Vende a **Mesa do Construtor**, baús, escadas, tocha de redstone, repetidor |
+| Mestre | Vende a **Mesa de Planejamento**, papel e redstone |
+
+Trocar com ele **adianta a obra**: o que você vende (ou dá) entra no estoque do construtor na hora, e se era o
+bloco que ele estava procurando, a busca termina ali mesmo. Vale também para 64 de deepslate ou de tronco de
+carvalho trocados por esmeralda nos dois sentidos.
+
+### Mesa de Planejamento: encomendar uma construção
+Bloco novo (papel + redstone), interativo como a mesa de encantamentos:
+
+- três opções sorteadas por posição, jogador e dia, escritas numa **língua ilegível** (a fonte Galactic do jogo),
+  com uma **dica embaixo** que fala do tipo e da raridade ("feito com blocos de tijolos…");
+- construções raras (prédios de profissão, igreja, templo) pedem **mais redstone**;
+- clique numa opção com papel + redstone no inventário: o papel vira uma **Planta de Construção** com o nome real
+  no tooltip (Igreja, Ferraria, Casa comum pequena…).
+
+### Planta de Construção
+- Segurando a planta, o bloco que você está olhando ganha um **destaque X × Z** do tamanho real da construção —
+  verde no chão, vermelho em parede/teto. O destaque desaparece quando você não está mirando num bloco.
+- Ela só pode ser usada **no chão** ("A planta só vai no chão").
+- Ao usar, a obra entra na fila da vila mais próxima e aparece no relatório da Mesa do Construtor com o seu rosto
+  no canto. Se o terreno não servir (muito perto de outra construção, terreno irregular, sem vila por perto), a
+  planta não é gasta e o motivo aparece na tela.
+
+## A vila continua sem você
+- **Nada do jogador é matéria-prima** (`protectPlayerBuilds`): o mod anota os blocos que *você* colocou e nunca
+  os coleta; além disso, qualquer bloco "de construção" (tábua, escada, porta, vidro, lã, baú, estação…) num raio
+  de `builtScanRadius` marca a região como obra e os recursos naturais ali ficam de fora.
+- **Conserto** (`repairBuildings`): se um bloco de uma casa pronta sumir (creeper, fogo, mineração), o construtor
+  reabre a obra e repõe só o que falta.
+- **Excedente no baú da vila** (`Depot`): um baú até 6 blocos da Mesa do Construtor virava o depósito da vila. O
+  construtor guarda o que sobrou **só quando nenhuma obra está pendente** — senão daria para comprar material
+  dele e tirar de volta do baú.
+- **Horário de trabalho** (`workHours`): de noite e em tempestade ao ar livre o construtor cede ao Brain vanilla
+  (vai dormir, se esconde) em vez de martelar de madrugada.
+- **Sino ao terminar** (`ringBellOnFinish`): a vila toca o sino quando uma obra fica pronta.
+
+## Para onde o mod pode ir
+`docs/ROADMAP.md` tem a análise do estado atual, o que já foi feito (as quatro fases do plano) e o que ficou
+de fora de propósito — com o motivo.
 
 ## Decisões de projeto (leia)
 - **Cama/tapete/lã coloridos viram brancos** (lã branca vem de ovelhas/pastor, sem corantes).

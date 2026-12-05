@@ -40,6 +40,15 @@ public final class Project {
     public int retries;
     /** Versão da ordem de construção usada por esta obra (para recalcular o progresso quando a ordem muda). */
     public int bpVersion;
+    /** Quantidade de blocos da obra (para mostrar progresso sem carregar o template). */
+    public int total;
+
+    public int total() {
+        return total;
+    }
+    /** Jogador que encomendou a obra com uma Planta de Obra (null = a própria vila decidiu). */
+    public java.util.UUID requester;
+    public String requesterName = "";
     /** Já foi tentado um caminho ligando esta obra à vila (dá certo ou não, não se tenta de novo). */
     public boolean pathDone;
     /** O terreno da obra já foi limpo (árvores e vegetação retiradas, com os recursos aproveitados). */
@@ -100,6 +109,11 @@ public final class Project {
         n.putBoolean("woodLocked", woodLocked);
         n.putInt("retries", retries);
         n.putInt("bpVersion", bpVersion);
+        n.putInt("total", total);
+        if (requester != null) {
+            n.putUuid("requester", requester);
+            n.putString("requesterName", requesterName);
+        }
         n.putBoolean("pathDone", pathDone);
         n.putBoolean("cleared", cleared);
         NbtCompound subs = new NbtCompound();
@@ -146,6 +160,11 @@ public final class Project {
         p.woodLocked = n.getBoolean("woodLocked");
         p.retries = n.getInt("retries");
         p.bpVersion = n.getInt("bpVersion");
+        p.total = n.getInt("total");
+        if (n.contains("requester")) {
+            p.requester = n.getUuid("requester");
+            p.requesterName = n.getString("requesterName");
+        }
         p.pathDone = n.getBoolean("pathDone");
         p.cleared = n.getBoolean("cleared");
         NbtCompound subs = n.getCompound("subs");

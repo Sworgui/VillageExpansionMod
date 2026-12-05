@@ -31,6 +31,9 @@ public final class ModContent {
 
     public static Block BUILDERS_TABLE;
     public static Item BUILDERS_TABLE_ITEM;
+    public static Block PLANNING_TABLE;
+    public static Item PLANNING_TABLE_ITEM;
+    public static Item BLUEPRINT;
     public static RegistryKey<PointOfInterestType> BUILDER_POI;
     /** Pode ser null se a criação da profissão falhar (o mod então apenas não registra o construtor). */
     public static VillagerProfession BUILDER;
@@ -42,19 +45,34 @@ public final class ModContent {
     public static void register() {
         Identifier tableId = id("builders_table");
         BUILDERS_TABLE = Registry.register(Registries.BLOCK, tableId,
-                new Block(AbstractBlock.Settings.copy(Blocks.CRAFTING_TABLE)));
+                new dev.villageexpansion.block.BuildersTable(AbstractBlock.Settings.copy(Blocks.CRAFTING_TABLE)));
         BUILDERS_TABLE_ITEM = Registry.register(Registries.ITEM, tableId,
                 new BlockItem(BUILDERS_TABLE, new Item.Settings()));
         ItemGroupEvents.modifyEntriesEvent(ItemGroups.FUNCTIONAL)
                 .register(entries -> entries.add(BUILDERS_TABLE_ITEM));
 
+        Identifier planId = id("planning_table");
+        PLANNING_TABLE = Registry.register(Registries.BLOCK, planId,
+                new dev.villageexpansion.block.PlanningTable(
+                        AbstractBlock.Settings.copy(Blocks.CARTOGRAPHY_TABLE)));
+        PLANNING_TABLE_ITEM = Registry.register(Registries.ITEM, planId,
+                new BlockItem(PLANNING_TABLE, new Item.Settings()));
+        Identifier blueprintId = id("blueprint");
+        BLUEPRINT = Registry.register(Registries.ITEM, blueprintId,
+                new dev.villageexpansion.item.BlueprintItem(new Item.Settings().maxCount(16)));
+        ItemGroupEvents.modifyEntriesEvent(ItemGroups.FUNCTIONAL)
+                .register(entries -> entries.add(PLANNING_TABLE_ITEM));
+        ItemGroupEvents.modifyEntriesEvent(ItemGroups.TOOLS)
+                .register(entries -> entries.add(BLUEPRINT));
+
         Identifier builderId = id("builder");
         BUILDER_POI = RegistryKey.of(RegistryKeys.POINT_OF_INTEREST_TYPE, builderId);
-        PointOfInterestHelper.register(builderId, 1, 1, BUILDERS_TABLE);
+        PointOfInterestHelper.register(builderId, ModConfig.buildersPerTable, 1, BUILDERS_TABLE);
 
         BUILDER = createProfession(builderId);
         if (BUILDER != null) {
             Registry.register(Registries.VILLAGER_PROFESSION, builderId, BUILDER);
+            ModTrades.register();
         }
     }
 

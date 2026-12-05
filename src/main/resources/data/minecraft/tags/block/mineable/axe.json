@@ -1,1 +1,7 @@
-{ "replace": false, "values": ["villageexpansion:builders_table"] }
+{
+  "replace": false,
+  "values": [
+    "villageexpansion:builders_table",
+    "villageexpansion:planning_table"
+  ]
+}

@@ -33,7 +33,15 @@ public final class BuilderManager {
         return LEASES.computeIfAbsent(w.getRegistryKey(), k -> new LeaseManager<>());
     }
 
+    private static int pruneTick;
+
     public static void onWorldTick(ServerWorld world) {
+        if (++pruneTick % 24000 == 0) {
+            int gone = dev.villageexpansion.world.BuilderSavedData.get(world).pruneAbandoned();
+            if (gone > 0) {
+                dev.villageexpansion.config.ModConfig.LOG.info("{} obras abandonadas removidas do save", gone);
+            }
+        }
         if (ModContent.BUILDER == null) {
             return;
         }

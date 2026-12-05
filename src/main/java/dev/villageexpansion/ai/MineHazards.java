@@ -3,6 +3,8 @@ package dev.villageexpansion.ai;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.block.BlockState;
+import net.minecraft.registry.Registries;
+import net.minecraft.util.Identifier;
 import net.minecraft.block.Blocks;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.state.property.Properties;
@@ -22,6 +24,10 @@ final class MineHazards {
     record Sign(BlockPos pos, Direction wall) {
     }
 
+    /** Resultado da vedação: {@code ok} falso significa "não dá para abrir aqui sem alagar". */
+    record Prep(boolean ok, List<Sign> signs) {
+    }
+
     /** Verdadeiro se o bloco está bem abaixo da superfície (não mexe em lagos e rios da superfície). */
     static boolean underground(ServerWorld w, BlockPos p) {
         int surface = w.getTopY(Heightmap.Type.WORLD_SURFACE, p.getX(), p.getZ());
@@ -36,42 +42,48 @@ final class MineHazards {
      * Veda os vizinhos fluidos de {@code target} (e o próprio bloco, se for fluido) com pedregulho.
      * Devolve as placas a colocar quando o alvo virar ar.
      */
-    static List<Sign> prepare(BuilderController c, BlockPos target) {
+    static Prep prepare(BuilderController c, BlockPos target) {
         ServerWorld w = c.world;
         List<Sign> signs = new ArrayList<>();
+        boolean ok = true;
         if (isFluid(w, target)) {
-            plug(c, target);
+            ok &= plug(c, target);
         }
         for (Direction d : Direction.values()) {
             BlockPos n = target.offset(d);
             if (isFluid(w, n)) {
-                plug(c, n);
+                if (!plug(c, n)) {
+                    ok = false;
+                    continue;
+                }
                 if (d.getAxis().isHorizontal()) {
                     // a placa é sinalização de contenção na PAREDE; chão e teto não levam placa
                     signs.add(new Sign(target.toImmutable(), d));
                 }
             }
         }
-        return signs;
+        return new Prep(ok, signs);
     }
 
     private static final String[] PLUGS = {"minecraft:cobblestone", "minecraft:cobbled_deepslate",
             "minecraft:andesite", "minecraft:diorite", "minecraft:granite", "minecraft:tuff", "minecraft:dirt"};
 
-    private static void plug(BuilderController c, BlockPos p) {
+    /**
+     * Fecha o vazamento com o que houver no estoque. Sem material, devolve false — e aí a escavação não abre
+     * aquele ponto. Antes daqui saía pedregulho do nada, o que é vazamento de modo criativo.
+     */
+    private static boolean plug(BuilderController c, BlockPos p) {
         for (String id : PLUGS) {
             if (c.available(id) > 0 && c.consume(id, 1)) {
-                net.minecraft.util.Identifier i = net.minecraft.util.Identifier.tryParse(id);
-                if (i != null && net.minecraft.registry.Registries.BLOCK.containsId(i)) {
-                    c.world.setBlockState(p, net.minecraft.registry.Registries.BLOCK.get(i).getDefaultState());
+                Identifier i = Identifier.tryParse(id);
+                if (i != null && Registries.BLOCK.containsId(i)) {
+                    c.world.setBlockState(p, Registries.BLOCK.get(i).getDefaultState());
                     c.progress();
-                    return;
+                    return true;
                 }
             }
         }
-        // estoque vazio: veda com pedregulho assim mesmo — uma mina alagada afoga o villager
-        c.world.setBlockState(p, Blocks.COBBLESTONE.getDefaultState());
-        c.progress();
+        return false;
     }
 
     /** Coloca as placas sem texto (apenas a primeira de cada ponto) depois que o bloco foi quebrado. */

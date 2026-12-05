@@ -4,11 +4,18 @@
   "version": "${version}",
   "name": "Village Expansion",
   "description": "Villagers Construtores autônomos: planejam, coletam, fabricam e constroem a própria vila de acordo com o bioma.",
-  "authors": ["Village Expansion"],
+  "authors": [
+    "Village Expansion"
+  ],
   "license": "MIT",
   "environment": "*",
   "entrypoints": {
-    "main": ["dev.villageexpansion.VillageExpansion"]
+    "main": [
+      "dev.villageexpansion.VillageExpansion"
+    ],
+    "client": [
+      "dev.villageexpansion.client.VillageExpansionClient"
+    ]
   },
   "depends": {
     "fabricloader": ">=0.16.0",

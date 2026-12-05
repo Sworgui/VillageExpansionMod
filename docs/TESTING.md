@@ -27,6 +27,9 @@ temporárias (`Pillar`, `PathClear`, `GatherTask.refillPatch`, `CraftTask`) só 
 
 A classificação estrutura × acabamento (`Blueprint.isTrim`) usa tags do jogo e só tem verificação de sintaxe.
 
+Plantas: `PlanCatalogTest` (três ofertas distintas por semente, raridade crescente no custo em redstone, palavras
+Galactic determinísticas e estáveis, obra rara custa mais redstone, todo id com nome e dica).
+
 ## Não coberto por testes automatizados
 A expansão por distância, a limpeza do terreno e a ordem da busca (`SitePlanner.evaluate`, `ClearSiteTask`,
 `GatherTask.nextArea`) também dependem do jogo e só têm verificação de sintaxe.
@@ -42,3 +45,15 @@ Tudo que depende do jogo (IA em ticks, navegação, colocação de blocos, estru
 desempenho com 5/10/20 construtores, receitas de outros mods). Os itens de §14.3–14.6 da spec precisam de
 teste manual em jogo. Sugestão: `/villageexpansion debug true`, crie um mundo Criativo, `/villageexpansion builder`
 num villager e observe o texto de debug.
+
+As telas, os pacotes, o comércio e a encomenda (`net/ModNet`, `client/*`, `ModTrades`, `block/BuildersTable`,
+`block/PlanningTable`, `item/BlueprintItem`, `ai/SiteCommission`, `report/Report`) dependem do jogo e só têm
+verificação de sintaxe e de tipos próprios. Em jogo, vale conferir: o relatório abrindo e expandindo numa vila com
+2–3 obras; o rosto do encomendante; a tela de troca mostrando a tarefa e o construtor retomando depois; vender um
+bloco que ele está procurando (a busca deve terminar na hora); o destaque da planta mudando de verde para vermelho
+numa parede; e a recusa da planta com o motivo na tela.
+
+A proteção do que o jogador construiu (`world/PlacedBlocks`, `ai/BuiltProtection`), o conserto (`queueRepair`) e o
+depósito (`ai/Depot`) também só têm verificação de sintaxe. Teste manual sugerido: construa uma casa sua a 20
+blocos da vila e confirme que nada dela é coletado; quebre um bloco de uma casa pronta e veja a obra reabrir;
+tente comprar material e tirar do baú com uma obra pendente (deve estar vazio).

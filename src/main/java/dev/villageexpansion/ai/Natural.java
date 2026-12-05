@@ -23,6 +23,9 @@ final class Natural {
     }
 
     static boolean isNatural(ServerWorld w, BlockPos pos, BlockState s, Collection<Project> projects) {
+        if (BuiltProtection.isBuilt(w, pos)) {
+            return false; // obra de jogador não é matéria-prima
+        }
         for (Project p : projects) {
             if (inFootprint(p, pos)) {
                 return false;

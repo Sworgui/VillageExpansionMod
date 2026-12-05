@@ -73,6 +73,10 @@ final class ResourceFinder {
         return this;
     }
 
+    BlockPos origin() {
+        return origin;
+    }
+
     boolean exhausted() {
         return exhausted && cands.isEmpty();
     }

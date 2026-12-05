@@ -2,6 +2,7 @@ package dev.villageexpansion.ai;
 
 import dev.villageexpansion.config.ModConfig;
 import dev.villageexpansion.world.BuilderSavedData;
+import dev.villageexpansion.world.PlacedBlocks;
 import dev.villageexpansion.world.Project;
 import dev.villageexpansion.world.VillageRecord;
 import java.util.Collection;
@@ -119,6 +120,10 @@ final class SitePlanner {
             return null;
         }
         BlockPos origin = new BlockPos(ox, min, oz);
+        if (ModConfig.protectPlayerBuilds
+                && PlacedBlocks.get(w).anyNear(origin.add(sx / 2, 0, sz / 2), Math.max(sx, sz) + 6)) {
+            return null; // tem construção de jogador aqui perto: a vila não invade
+        }
         int gap = ModConfig.minBuildingGap;
         Project probe = new Project(java.util.UUID.randomUUID());
         probe.origin = origin;

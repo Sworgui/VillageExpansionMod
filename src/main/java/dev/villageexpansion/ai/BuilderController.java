@@ -195,7 +195,11 @@ public final class BuilderController {
         if (!BuilderManager.INDEX.ready()) {
             idle("indexando receitas");
             nav.drive(v, ModConfig.walkSpeed);
-            updateLabel(now);
+            if (now % 20 == 0) {
+            absorbInventory();
+        }
+        sendTaskHint();
+        updateLabel(now);
             return;
         }
         if (state == BuilderState.RECOVERING) {
@@ -225,7 +229,21 @@ public final class BuilderController {
         updateLabel(now);
     }
 
+    /** Fim de expediente: à noite ou em temporal, obra ao ar livre para (na mina o trabalho segue). */
+    private boolean offHours() {
+        if (!ModConfig.workHours || insideMine()) {
+            return false;
+        }
+        if (!world.isDay()) {
+            return true;
+        }
+        return world.isThundering() && world.isSkyVisible(v.getBlockPos().up());
+    }
+
     private boolean yielding() {
+        if (offHours()) {
+            return true;
+        }
         if (v.isSleeping() || v.hasCustomer()) {
             return true;
         }
@@ -341,6 +359,10 @@ public final class BuilderController {
                 p.status = Project.Status.BUILDING;
                 data.markDirty();
             }
+            if (p.total != p.path.size()) {
+                p.total = p.path.size();
+                data.markDirty();
+            }
             if (p.finished(p.path.size())) {
                 completeProject(now);
                 return;
@@ -360,6 +382,10 @@ public final class BuilderController {
         }
         if (p.bpVersion != Blueprint.ORDER_VERSION) {
             resyncProgress(p);
+        }
+        if (p.total != bp.size()) {
+            p.total = bp.size();
+            data.markDirty();
         }
         refreshPalette();
         if (p.status == Project.Status.PLANNED) {
@@ -497,6 +523,9 @@ public final class BuilderController {
      * e o Sino quando a vila ainda não foi finalizada.
      */
     private boolean queueNewWork(VillageRecord vil, long now) {
+        if (queueRepair(vil, now)) {
+            return true;
+        }
         UUID resident = pickResident(vil, now);
         if (resident != null) {
             tasks.add(new SiteSearchTask(vil, resident, false));
@@ -520,6 +549,55 @@ public final class BuilderController {
             if (p.active() && now < p.cooldownUntil) {
                 idle("obra parada por falta de material; vai tentar de novo");
                 nextDecision = now + 200;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Vistoria das obras concluídas: faltando blocos (creeper, raide, alguém desmontando), a obra reabre como
+     * reparo e entra na frente das construções novas. É o que faz a vila parecer que continua viva.
+     */
+    private boolean queueRepair(VillageRecord vil, long now) {
+        if (!ModConfig.repairBuildings || now < vil.nextRepairCheck) {
+            return false;
+        }
+        vil.nextRepairCheck = now + 1200;
+        for (Project p : data.projectsOf(vil.id)) {
+            if (p.status != Project.Status.COMPLETED || p.kind == Project.Kind.PATH) {
+                continue;
+            }
+            Blueprint b = Blueprint.forProject(world, p);
+            if (b == null) {
+                continue;
+            }
+            int missing = 0;
+            for (int i = 0; i < b.size(); i++) {
+                if (p.skipped.get(i)) {
+                    continue;
+                }
+                Blueprint.Entry e = b.entries.get(i);
+                BlockPos pos = p.origin.add(e.rel());
+                if (!world.getChunkManager().isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) {
+                    missing = 0;
+                    break;
+                }
+                String want = e.item() == null ? null : p.substitutes.getOrDefault(e.item(), e.item());
+                BlockState state = want == null ? e.state() : Blueprint.swap(e.state(), want);
+                if (world.getBlockState(pos).getBlock() != state.getBlock()) {
+                    p.done.clear(i);
+                    missing++;
+                }
+            }
+            if (missing > 0) {
+                p.status = Project.Status.PLANNED;
+                p.retries = 0;
+                p.cooldownUntil = 0;
+                data.markDirty();
+                ModConfig.LOG.info("Obra {} danificada ({} blocos): reparo na fila", p.id, missing);
+                lastError = "reparo: " + missing + " blocos para repor";
+                claim(p, now);
                 return true;
             }
         }
@@ -688,6 +766,20 @@ public final class BuilderController {
             return;
         }
         p.status = Project.Status.COMPLETED;
+        if (ModConfig.ringBellOnFinish && (p.kind == Project.Kind.HOUSE || p.kind == Project.Kind.JOB)) {
+            VillageRecord vr = data.village(p.villageId);
+            BlockPos at = vr != null ? vr.center : p.origin;
+            world.playSound(null, at, SoundEvents.BLOCK_BELL_USE, SoundCategory.BLOCKS, 1.0f, 1.0f);
+        }
+        VillageRecord vd = data.village(p.villageId);
+        if (vd != null) {
+            // excedente só vai para o baú depois que não há mais obra pendente
+            int moved = Depot.storeSurplus(world, data, vd, rec.stock, 64);
+            if (moved > 0) {
+                ModConfig.LOG.info("{} itens excedentes guardados no depósito da vila", moved);
+                data.markDirty();
+            }
+        }
         p.completedAt = now;
         if (p.kind == Project.Kind.BELL) {
             VillageRecord vil = data.village(p.villageId);
@@ -1071,6 +1163,14 @@ public final class BuilderController {
         lastPlanItem = item;
         int need = needOf(item);
         int batch = Math.max(1, Math.min(64, need - available(item)));
+        VillageRecord vdep = villageFor();
+        BlockPos depot = Depot.find(world, vdep);
+        if (depot != null && Depot.count(world, depot, item) > 0) {
+            // o jogador (ou a própria vila) deixou isso no baú: buscar lá vem antes de procurar no mundo
+            tasks.add(new DepotTask(item, batch, depot));
+            tasks.add(new PlaceTask());
+            return;
+        }
         List<Task> ts = buildPlan(item, batch, false, now);
         if (ts == null) {
             // sem plano (ou plano vazio com material ainda faltando): marca e evita laço de replanejamento
@@ -1422,6 +1522,65 @@ public final class BuilderController {
     }
 
     // ------------------------------------------------------------------ zona da vila, memória e segurança
+
+    /** Item recebido do jogador (troca ou entrega): entra no estoque e a obra anda. */
+    public void donate(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) {
+            return;
+        }
+        String id = Tools.idOf(stack);
+        addStock(id, stack.getCount());
+        if (ModConfig.verbose) {
+            ModConfig.LOG.info("[{}] recebeu {} x{}", v.getUuid().toString().substring(0, 8), id, stack.getCount());
+        }
+        progress();
+    }
+
+    /**
+     * O que o jogador vendeu ao construtor cai no inventário do villager. Recolher dali é o que faz a troca
+     * adiantar a obra na hora, sem depender de evento de troca.
+     */
+    private void absorbInventory() {
+        net.minecraft.inventory.SimpleInventory inv = v.getInventory();
+        for (int i = 0; i < inv.size(); i++) {
+            ItemStack s = inv.getStack(i);
+            if (s.isEmpty()) {
+                continue;
+            }
+            addStock(Tools.idOf(s), s.getCount());
+            inv.setStack(i, ItemStack.EMPTY);
+        }
+    }
+
+    /** Enquanto o jogador troca, manda para ele a tarefa atual do construtor. */
+    private void sendTaskHint() {
+        if (!(v.getCustomer() instanceof net.minecraft.server.network.ServerPlayerEntity sp)) {
+            hintSent = "";
+            return;
+        }
+        String line = taskLine();
+        if (!line.equals(hintSent)) {
+            hintSent = line;
+            dev.villageexpansion.net.ModNet.send(sp, new dev.villageexpansion.net.ModNet.TaskHintS2C(line));
+        }
+    }
+
+    private String hintSent = "";
+
+    public java.util.UUID projectId() {
+        return project != null ? project.id : rec.projectId;
+    }
+
+    /** Nome curto e estável do construtor, para o relatório. */
+    public String builderName() {
+        String id = v.getUuid().toString().replace("-", "");
+        return "Construtor " + id.substring(0, 4).toUpperCase(java.util.Locale.ROOT);
+    }
+
+    /** O que ele está fazendo agora, em uma linha. */
+    public String taskLine() {
+        return label().getString();
+    }
 
     /** Até onde as construções da vila chegam (0 numa vila que ainda não tem nada construído). */
     int villageSpread(VillageRecord vil) {
@@ -2438,18 +2597,23 @@ public final class BuilderController {
         /** Ponto de partida: o último local onde a vila conseguiu o recurso (indo até lá), senão a posição atual. */
         private void beginSearch(VillageRecord vil) {
             centered = true;
+            cx = v.getBlockX();
+            cz = v.getBlockZ();
             BlockPos r = surfaceOnly ? null : recall(vil, item);
-            if (r != null) {
-                fromMemory = true;
-                cx = r.getX();
-                cz = r.getZ();
-                BlockPos g = groundPoint(cx, cz);
-                if (g != null && !v.getBlockPos().isWithinDistance(g, 16)) {
-                    memWalk = new Walker(surfacePoints(v.getBlockPos(), g), false);
-                }
-            } else {
-                cx = v.getBlockX();
-                cz = v.getBlockZ();
+            if (r == null) {
+                return;
+            }
+            BlockPos g = groundPoint(r.getX(), r.getZ());
+            if (g == null) {
+                // o lugar lembrado está fora de alcance agora (chunk descarregado): procura daqui mesmo,
+                // em vez de varrer anéis em volta de um ponto onde ele não está
+                return;
+            }
+            fromMemory = true;
+            cx = r.getX();
+            cz = r.getZ();
+            if (!v.getBlockPos().isWithinDistance(g, 16)) {
+                memWalk = new Walker(surfacePoints(v.getBlockPos(), g), false);
             }
         }
 
@@ -2467,6 +2631,13 @@ public final class BuilderController {
             int zone = zoneProtects(item) ? zoneRadius(vil) : 0;
             int gap = ModConfig.minBuildingGap;
             int maxFromVillage = ModConfig.surfaceMaxDistance;
+            if (finder != null && !finder.origin().isWithinDistance(v.getPos(), ModConfig.surfaceSearchRadius)) {
+                // ele saiu de perto do ponto de partida (caminhada falhou, susto, etc.): recomeça de onde está
+                finder = null;
+                cx = v.getBlockX();
+                cz = v.getBlockZ();
+                fromMemory = false;
+            }
             if (finder == null) {
                 int oy = world.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, cx, cz);
                 Set<Block> blocks = new HashSet<>(Sources.blocks(item));
@@ -2674,6 +2845,63 @@ public final class BuilderController {
             remember(vil, item, sheep.getBlockPos());
             sheep = null;
             return Result.RUNNING;
+        }
+    }
+
+    /** Vai até o baú da vila e pega o material que a obra precisa. */
+    final class DepotTask extends Task {
+        final String item;
+        final int want;
+        final BlockPos depot;
+        Walker walk;
+
+        DepotTask(String item, int want, BlockPos depot) {
+            this.item = item;
+            this.want = want;
+            this.depot = depot;
+        }
+
+        @Override
+        BuilderState state() {
+            return BuilderState.TRAVELING_TO_RESOURCE;
+        }
+
+        @Override
+        void start() {
+            goalText = shortId(item) + " do depósito";
+            targetText = "depósito";
+        }
+
+        @Override
+        Result tick() {
+            long now = world.getTime();
+            setState(BuilderState.TRAVELING_TO_RESOURCE);
+            if (v.getEyePos().squaredDistanceTo(Vec3d.ofCenter(depot)) > 16) {
+                if (walk == null) {
+                    BlockPos g = groundPoint(depot.getX(), depot.getZ());
+                    walk = new Walker(surfacePoints(v.getBlockPos(), g != null ? g : depot), false);
+                }
+                Walker.Status st = walk.tick(BuilderController.this, now, 2.0);
+                if (st == Walker.Status.RUNNING) {
+                    return Result.RUNNING;
+                }
+                walk = null;
+                if (st == Walker.Status.FAILED) {
+                    lastError = "não consegui chegar ao depósito";
+                    return Result.FAILED;
+                }
+            }
+            nav.clear();
+            int got = Depot.take(world, depot, item, want);
+            if (got <= 0) {
+                lastError = "o depósito não tem mais " + shortId(item);
+                return Result.FAILED;
+            }
+            receive(item, got);
+            v.swingHand(Hand.MAIN_HAND);
+            world.playSound(null, depot, SoundEvents.BLOCK_BARREL_OPEN, SoundCategory.BLOCKS, 0.6f, 1.1f);
+            progress();
+            return Result.DONE;
         }
     }
 

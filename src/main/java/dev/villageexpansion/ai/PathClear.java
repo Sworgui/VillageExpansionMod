@@ -81,7 +81,7 @@ final class PathClear {
         }
         boolean natural = Natural.diggable(s) || s.isIn(net.minecraft.registry.tag.BlockTags.LEAVES)
                 || s.isIn(net.minecraft.registry.tag.BlockTags.LOGS) || s.isReplaceable();
-        if (!natural || !Natural.outsideProjects(p, c.data.projects())) {
+        if (!natural || !Natural.outsideProjects(p, c.data.projects()) || BuiltProtection.isBuilt(c.world, p)) {
             return false;
         }
         for (ItemStack d : Block.getDroppedStacks(s, c.world, p, c.world.getBlockEntity(p), c.v,

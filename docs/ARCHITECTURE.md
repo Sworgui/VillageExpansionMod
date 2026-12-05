@@ -90,3 +90,36 @@ a experiência é mantida ≥ 1, então ele não troca nem perde a profissão.
   instante que a principal e nunca sozinha.
 - **Planejador não repete item falho**: itens marcados sem recurso acessível saem das opções do planejador e os
   materiais disponíveis na região são preferidos (`WorldOracle.rank`).
+
+## Interface, comércio e encomendas (v4)
+Sem `ScreenHandler`: as telas são **movidas por pacotes**, o que corta pela metade a superfície de API em risco.
+
+- `net/ModNet` — quatro payloads (`CustomPayload` + `PacketCodec`, registrados em `PayloadTypeRegistry`):
+  `ReportS2C` (relatório), `PlanOptionsS2C` (3 ofertas), `PlanPickC2S` (escolha), `TaskHintS2C` (tarefa atual).
+- `report/Report` — monta o relatório num protocolo de linhas (`H|…`, `P|…`, `B|…`), ordenado por tipo, distância
+  e conclusão. Toda a regra de prioridade mora aqui, não no cliente.
+- `block/BuildersTable.onUse` → `ReportS2C`; `client/ReportScreen` desenha painel, ícones (`drawItem`), barra de
+  progresso, rosto do encomendante e linhas de construtor expansíveis.
+- `block/PlanningTable` → `core/PlanCatalog` (puro: 14 plantas (`PlanCatalog.Entry`), raridade, custo em redstone, nome/dica e as
+  palavras Galactic determinísticas) → `client/PlanningScreen`; `pick` valida distância ≤ 8, consome papel +
+  redstone e devolve `item/BlueprintItem`.
+- `item/BlueprintItem` — guarda id e tamanho em `DataComponentTypes.CUSTOM_DATA`; só aceita face `UP`;
+  `ai/SiteCommission` acha a vila, resolve a paleta do bioma, tenta a estrutura vanilla
+  (`minecraft:village/<estilo>/houses/…`) com reserva em `HouseTemplates` e valida com `SitePlanner.evaluate`.
+- `client/PlanHighlight` — `WorldRenderEvents.AFTER_TRANSLUCENT` + `WorldRenderer.drawBox`.
+- `ModTrades` — todas as chamadas de `TradeOffer` isoladas em dois helpers (`buy`/`sell`), para que uma mudança de
+  assinatura na API seja um conserto de uma linha. `advance(villager, stack)` → `controller.donate`.
+- `BuilderController.absorbInventory()` — a cada 20 ticks o que está no inventário vanilla do villager (o que você
+  vendeu a ele) entra no estoque da obra; é por aí que a troca adianta a tarefa.
+
+## Proteção, conserto e depósito
+- `world/PlacedBlocks` — `PersistentState` com os blocos colocados pelo jogador por chunk (teto de 4096 por chunk
+  e marca de "chunk inteiro" como reserva), alimentado por `UseBlockCallback` e `PlayerBlockBreakEvents.AFTER`.
+- `ai/BuiltProtection.isBuilt` — consulta `PlacedBlocks`, depois varre um cubo procurando blocos manufaturados;
+  `ai/Natural.isNatural` começa por ele, então a proteção vale para toda coleta.
+- `ai/Depot` — baú da vila (cacheado em `VillageRecord.depot`); `storeSurplus` recusa guardar enquanto houver obra
+  ativa (anti-exploração).
+- `BuilderController.queueRepair` — a cada 1200 ticks compara mundo × blueprint (aceitando os substitutos já
+  usados), limpa os bits de "pronto" do que falta e reabre o projeto.
+- `world/BuilderSavedData` — cache de `projectsOf` por vila (invalidado por `bumpCache()` em `put`, lista devolvida
+  imutável) e `pruneAbandoned()` chamado a cada 24000 ticks em `BuilderManager.onWorldTick`.

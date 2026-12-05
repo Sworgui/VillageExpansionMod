@@ -175,8 +175,15 @@ final class MineWork {
         standSince = 0;
         // fluido encostado: veda antes de quebrar
         if (preparedFor == null || !preparedFor.equals(target)) {
-            signs = MineHazards.prepare(c, target);
+            MineHazards.Prep prep = MineHazards.prepare(c, target);
+            signs = prep.signs();
             preparedFor = target.toImmutable();
+            if (!prep.ok()) {
+                // sem material para conter a água: não abre esse ponto agora
+                failReason = "sem material para vedar a água";
+                cleanup();
+                return Status.FAILED;
+            }
             if (!w.getFluidState(target).isEmpty()) {
                 return Status.RUNNING;
             }

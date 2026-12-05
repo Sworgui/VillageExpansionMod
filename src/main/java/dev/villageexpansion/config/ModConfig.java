@@ -53,6 +53,18 @@ public final class ModConfig {
     public static int mineCorridorsPerTrip = 2;
     /** Subir as ferramentas para ferro quando houver ferro de sobra (picareta, pá e machado). */
     public static boolean ironTools = true;
+    /** Nunca coletar blocos de construções de jogador (registro + vizinhança fabricada). */
+    public static boolean protectPlayerBuilds = true;
+    /** Raio em volta do bloco onde a presença de algo fabricado já indica construção. */
+    public static int builtScanRadius = 3;
+    /** Reparar obras concluídas que perderam blocos (creeper, raide, o próprio jogador). */
+    public static boolean repairBuildings = true;
+    /** Construtores por Mesa do Construtor. */
+    public static int buildersPerTable = 3;
+    /** Parar obra ao ar livre à noite e na chuva forte. */
+    public static boolean workHours = true;
+    /** Tocar o sino quando uma casa fica pronta. */
+    public static boolean ringBellOnFinish = true;
     /** Se o caminho dentro da mina travar, teletransporta o construtor até o próximo ponto da rota. */
     public static boolean mineTeleportFallback = true;
     /** Caminhos (dirt path / smooth sandstone) ligando as obras ao sino. */
@@ -102,6 +114,12 @@ public final class ModConfig {
         mineMaxCorridors = clamp(num(p, "mineMaxCorridors", mineMaxCorridors), 2, 400);
         mineCorridorsPerTrip = clamp(num(p, "mineCorridorsPerTrip", mineCorridorsPerTrip), 1, 20);
         ironTools = bool(p, "ironTools", ironTools);
+        protectPlayerBuilds = bool(p, "protectPlayerBuilds", protectPlayerBuilds);
+        builtScanRadius = clamp(num(p, "builtScanRadius", builtScanRadius), 0, 8);
+        repairBuildings = bool(p, "repairBuildings", repairBuildings);
+        buildersPerTable = clamp(num(p, "buildersPerTable", buildersPerTable), 1, 8);
+        workHours = bool(p, "workHours", workHours);
+        ringBellOnFinish = bool(p, "ringBellOnFinish", ringBellOnFinish);
         mineTeleportFallback = bool(p, "mineTeleportFallback", mineTeleportFallback);
         pathsEnabled = bool(p, "pathsEnabled", pathsEnabled);
         jobHouses = bool(p, "jobHouses", jobHouses);
@@ -139,6 +157,12 @@ public final class ModConfig {
         p.setProperty("mineMaxCorridors", String.valueOf(mineMaxCorridors));
         p.setProperty("mineCorridorsPerTrip", String.valueOf(mineCorridorsPerTrip));
         p.setProperty("ironTools", String.valueOf(ironTools));
+        p.setProperty("protectPlayerBuilds", String.valueOf(protectPlayerBuilds));
+        p.setProperty("builtScanRadius", String.valueOf(builtScanRadius));
+        p.setProperty("repairBuildings", String.valueOf(repairBuildings));
+        p.setProperty("buildersPerTable", String.valueOf(buildersPerTable));
+        p.setProperty("workHours", String.valueOf(workHours));
+        p.setProperty("ringBellOnFinish", String.valueOf(ringBellOnFinish));
         p.setProperty("mineTeleportFallback", String.valueOf(mineTeleportFallback));
         p.setProperty("pathsEnabled", String.valueOf(pathsEnabled));
         p.setProperty("jobHouses", String.valueOf(jobHouses));
