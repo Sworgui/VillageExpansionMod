@@ -50,15 +50,24 @@ Para outra versão, altere `gradle.properties` e `fabric.mod.json` e corrija o q
   concluída a regra normal de proteção volta a valer.
 - **Replantio**: ao derrubar uma árvore, o construtor quebra uma folha ao lado (que cairia sozinha) para pegar mudas
   e planta uma muda da mesma madeira na base do tronco.
-- **Memória de recursos**: a busca sempre começa no raio ao redor de onde o construtor está. Só quando não acha
-  nada ali ele vai para o último lugar onde a vila conseguiu aquele recurso (a tag mostra "(último local)") e,
-  depois disso, para os saltos de um diâmetro.
+- **Memória de recursos**: existindo um **último local** daquele recurso, o construtor vai até lá e procura mais
+  por ali (a tag mostra "(último local)"); cada coleta na superfície atualiza esse ponto. Sem último local, o raio
+  parte da posição atual. Se não achar nada no ponto de partida, seguem os saltos de um diâmetro. Para os recursos
+  de caverna o "último local" é a própria mina da vila, que é persistida e reaproveitada.
 
 ## Busca de recursos e mina (v2)
 **Terra, areia, cascalho e argila**: saem de uma **cascalheira** da vila (poço aberto de 7x7 e 2 camadas, fora da zona
 da vila) em vez de buracos de 1 bloco espalhados pelo terreno. O poço é raso de propósito: o villager entra e sai
 andando. Quando acaba, outro é aberto perto. Se o poço não tiver o bloco procurado (areia numa vila de planície),
 a busca normal de superfície assume.
+
+A busca varre **em altura também**: a faixa vertical de cada coluna acompanha a superfície daquela coluna
+(até 18 blocos acima dela), então uma árvore no alto de uma colina, ou um afloramento numa encosta, entram na busca
+mesmo que o construtor esteja num vale. Antes a faixa era medida pela altura de onde ele estava e deixava a colina
+de fora.
+
+Quando a madeira pedida já está completa mas a árvore continua de pé, ele **termina de derrubá-la** (até 48 blocos,
+só a árvore que começou) em vez de deixar o tronco cortado no meio — é também o que permite replantar a muda na base.
 
 **Pedra e minérios na superfície** valem só em **afloramento** (parede de morro, com face lateral livre e espaço para
 ficar de pé ao lado). Sem isso o construtor mineraria o bloco de cima, depois o de baixo, e acabaria num poço de 1x1
@@ -75,8 +84,13 @@ tira de lá.
    os biomas** da região, não só o do projeto; se a madeira do bioma da casa não existir por perto e a casa ainda não
    tem blocos, a casa passa a usar a madeira mais comum das árvores ao redor.
 
-**Mina compartilhada** (uma por vila; `mineEnabled`): minerais que só existem no subsolo (deepslate, diamante, ouro,
-obsidiana) vão direto para a mina; os demais (pedra, carvão, ferro, cobre...) vão depois de 2 saltos sem sucesso.
+**Mina compartilhada** (uma por vila; `mineEnabled`): recursos de caverna — pedra, carvão, ferro, cobre, ouro,
+redstone, lápis, esmeralda, diamante, deepslate — vão para a mina **assim que** não houver nenhum em afloramento
+no ponto de partida da busca, sem ficar andando pela superfície. Deepslate, diamante, redstone e lápis vão direto,
+sem nem procurar na superfície. Se a mina já existe, ele entra nela e procura lá dentro; se ela não existe, procura
+um lugar adequado e começa a construí-la. Precisar cavar para pegar pedra é, por definição, caso de mina.
+A descida é feita **por etapas de 24 blocos** (um novo nível por vez), então ele minera o que aparece no caminho em
+vez de cavar 100 blocos antes de aproveitar nada.
 - A **entrada** fica entre `mineMinDistance` (60, sempre além de `villageRadius`+14) e `mineMaxDistance` (110) do
   centro da vila, para não tocar nas casas.
 - Estrutura de mina abandonada: **rampa larga 3x3, diagonal (1:1)**, com patamares e curvas, de **pelo menos 22 blocos**
@@ -104,7 +118,11 @@ obsidiana) vão direto para a mina; os demais (pedra, carvão, ferro, cobre...) 
 - Materiais em massa ficam num **estoque persistente** do construtor (não nos 8 slots do villager);
   ferramentas/estações usam mão e inventário do villager. Excedente é largado no chão, nunca apagado.
 - Blocos em altura acima do alcance usam um **teletransporte curto** até o topo da obra (`allowElevatedTeleport`).
-- Furnace/Crafting Table são **virtuais** (tempo simulado) com reserva (lease) para a Furnace.
+- Furnace/Crafting Table são **virtuais** (tempo simulado) com reserva (lease) para a Furnace. A estação temporária
+  é colocada no **espaço livre mais próximo** com base sólida e seca — se o construtor estiver na água, o espaço
+  escolhido é em terra. Se o espaço for ocupado nesse meio tempo, se não der para chegar nele ou se a colocação
+  falhar, ele descarta aquele espaço e procura outro (até 8 tentativas); e se a estação desaparecer durante o
+  trabalho, ele arruma outra em vez de travar.
 
 ## Estrutura
 Ver `docs/ARCHITECTURE.md` (spec → código) e `docs/TESTING.md` (o que foi e o que não foi verificado).

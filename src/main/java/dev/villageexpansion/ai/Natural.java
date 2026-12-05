@@ -37,6 +37,16 @@ final class Natural {
         return true;
     }
 
+    /** O bloco está fora de todas as obras do mod (um tronco de casa nunca é "resto de árvore"). */
+    static boolean outsideProjects(BlockPos pos, Collection<Project> projects) {
+        for (Project p : projects) {
+            if (inFootprint(p, pos)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private static boolean inFootprint(Project p, BlockPos q) {
         return q.getX() >= p.origin.getX() - 1 && q.getX() <= p.origin.getX() + p.sizeX
                 && q.getZ() >= p.origin.getZ() - 1 && q.getZ() <= p.origin.getZ() + p.sizeZ

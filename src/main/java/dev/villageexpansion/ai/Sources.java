@@ -27,13 +27,18 @@ public final class Sources {
 
     private static Map<String, Def> table;
 
-    /** Itens que só existem de verdade no subsolo: vão direto para a mina, sem busca na superfície. */
+    /** Itens que praticamente não existem na superfície: vão direto para a mina, sem busca ao redor. */
     private static final Set<String> MINE_FIRST = Set.of("minecraft:cobbled_deepslate", "minecraft:diamond",
-            "minecraft:raw_gold", "minecraft:obsidian");
-    /** Itens que podem ser obtidos na mina (se a superfície não tiver). */
+            "minecraft:redstone", "minecraft:lapis_lazuli");
+    /**
+     * Recursos de caverna/subsolo: se não houver nenhum por perto (em afloramento), vêm da mina.
+     * Pedra, carvão, ferro, cobre, ouro, redstone, lápis e esmeralda entram aqui.
+     */
     private static final Set<String> MINABLE = Set.of("minecraft:cobblestone", "minecraft:cobbled_deepslate",
-            "minecraft:andesite", "minecraft:diorite", "minecraft:granite", "minecraft:coal", "minecraft:raw_iron",
-            "minecraft:raw_copper", "minecraft:raw_gold", "minecraft:diamond", "minecraft:obsidian");
+            "minecraft:andesite", "minecraft:diorite", "minecraft:granite", "minecraft:tuff", "minecraft:coal",
+            "minecraft:raw_iron", "minecraft:raw_copper", "minecraft:raw_gold", "minecraft:diamond",
+            "minecraft:redstone", "minecraft:lapis_lazuli", "minecraft:emerald", "minecraft:obsidian",
+            "minecraft:flint");
 
     public static boolean mineFirst(String item) {
         return MINE_FIRST.contains(item);
@@ -54,7 +59,12 @@ public final class Sources {
                 return -8;
             case "minecraft:raw_gold":
                 return -16;
+            case "minecraft:lapis_lazuli":
+                return 0;
+            case "minecraft:coal":
+                return 48;
             case "minecraft:diamond":
+            case "minecraft:redstone":
             case "minecraft:obsidian":
                 return -54;
             default:
@@ -104,6 +114,7 @@ public final class Sources {
         fixed(m, "sand", "sand");
         fixed(m, "red_sand", "red_sand");
         fixed(m, "gravel", "gravel");
+        fixed(m, "flint", "gravel");
         fixed(m, "clay_ball", "clay");
         fixed(m, "andesite", "andesite");
         fixed(m, "diorite", "diorite");
@@ -116,6 +127,10 @@ public final class Sources {
         fixed(m, "raw_copper", "copper_ore", "deepslate_copper_ore");
         fixed(m, "raw_gold", "gold_ore", "deepslate_gold_ore");
         fixed(m, "diamond", "diamond_ore", "deepslate_diamond_ore");
+        fixed(m, "redstone", "redstone_ore", "deepslate_redstone_ore");
+        fixed(m, "lapis_lazuli", "lapis_ore", "deepslate_lapis_ore");
+        fixed(m, "emerald", "emerald_ore", "deepslate_emerald_ore");
+        fixed(m, "tuff", "tuff");
         fixed(m, "obsidian", "obsidian");
 
         Map<String, Def> out = new HashMap<>();

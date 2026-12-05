@@ -4,8 +4,10 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
+import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
+import net.minecraft.block.ShapeContext;
 import net.minecraft.entity.passive.VillagerEntity;
 import net.minecraft.entity.ai.pathing.Path;
 import net.minecraft.registry.tag.BlockTags;
@@ -13,6 +15,7 @@ import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.hit.HitResult;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.RaycastContext;
@@ -78,6 +81,73 @@ final class Stand {
             return null;
         }
         return hp.toImmutable();
+    }
+
+    /**
+     * O bloco pode ser colocado aqui? Célula livre (ar ou vegetação, nunca água), base sólida e seca, fora do
+     * corpo do villager. Serve para a estação temporária: se ele estiver na água, o espaço escolhido é em terra.
+     */
+    static boolean placeable(ServerWorld w, VillagerEntity v, Block block, BlockPos p) {
+        BlockState cur = w.getBlockState(p);
+        boolean free = cur.isAir() || cur.isReplaceable() && cur.getFluidState().isEmpty();
+        if (!free || !w.getFluidState(p).isEmpty()) {
+            return false;
+        }
+        BlockPos below = p.down();
+        BlockState bs = w.getBlockState(below);
+        if (!bs.isSideSolidFullSquare(w, below, Direction.UP) || !bs.getFluidState().isEmpty()) {
+            return false;
+        }
+        if (v.getBoundingBox().intersects(new Box(p))) {
+            return false;
+        }
+        return w.canPlace(block.getDefaultState(), p, ShapeContext.absent());
+    }
+
+    /** Posição de pé ao lado do espaço (para colocar e depois usar a estação), ou null. */
+    static BlockPos standNextTo(ServerWorld w, BlockPos p) {
+        for (Direction d : Direction.Type.HORIZONTAL) {
+            BlockPos s = p.offset(d);
+            for (BlockPos c : new BlockPos[]{s, s.down(), s.up()}) {
+                if (standable(w, c)) {
+                    return c.toImmutable();
+                }
+            }
+        }
+        return null;
+    }
+
+    /** Espaço livre mais próximo onde dá para colocar o bloco e alcançá-lo, ignorando os já descartados. */
+    static BlockPos placeSpot(ServerWorld w, VillagerEntity v, Block block, int radius, Set<Long> exclude) {
+        List<BlockPos> cands = new ArrayList<>();
+        BlockPos base = v.getBlockPos();
+        for (int dx = -radius; dx <= radius; dx++) {
+            for (int dz = -radius; dz <= radius; dz++) {
+                for (int dy = -3; dy <= 2; dy++) {
+                    BlockPos p = base.add(dx, dy, dz);
+                    if (!exclude.contains(p.asLong()) && placeable(w, v, block, p)) {
+                        cands.add(p.toImmutable());
+                    }
+                }
+            }
+        }
+        cands.sort(Comparator.comparingDouble(p -> p.getSquaredDistance(v.getPos())));
+        int pathChecks = 0;
+        BlockPos fallback = null;
+        for (BlockPos p : cands) {
+            BlockPos stand = standNextTo(w, p);
+            if (stand == null) {
+                continue;
+            }
+            if (fallback == null) {
+                fallback = p;
+            }
+            if (pathChecks++ < 4 && !pathExists(v, stand)) {
+                continue;
+            }
+            return p;
+        }
+        return fallback;
     }
 
     static boolean pathExists(VillagerEntity v, BlockPos p) {

@@ -9,6 +9,9 @@
 | §4 Ferramentas | `core/ToolRules`, `ai/Tools` |
 | §5 Receitas, ciclos, mods | `core/RecipePlanner`, `ai/RecipeIndex`, `ai/WorldOracle` |
 | §6 Estações e leases | `BuilderController.CraftTask`, `core/LeaseManager` |
+| Espaço sólido para a estação (inclusive saindo da água) | `ai/Stand.placeSpot/placeable/standNextTo`, `CraftTask.prepareStation` |
+| Busca em altura (colinas) | `ai/ResourceFinder` (faixa vertical pela superfície da coluna) |
+| Terminar a árvore começada | `GatherTask.keepFinishingTree/treeRemnant`, `Natural.outsideProjects` |
 | §7 Coleta e mineração | `ai/ResourceFinder`, `ai/MineSession`, `core/MiningMath` |
 | §8 Navegação / Brain vanilla | `ai/Nav`, `BuilderController.yielding` |
 | §9 Estados / travamentos | `core/BuilderState`, `core/StuckDetector`, `core/RepeatTracker`, `recover()` |
@@ -31,7 +34,8 @@
 | Zona de coleta que cresce com a vila | `BuilderController.zoneRadius`, `SitePlanner.spread` |
 | Expansão por distância entre construções | `SitePlanner.evaluate(..., keepAway)`, `SiteSearchTask.searchLimit` |
 | Fundação de vila (zona zero) e limpeza do terreno | `BuilderController.founding`, `ClearSiteTask`, `Project.cleared` |
-| Memória do último local de cada recurso | `VillageRecord.lastResource`, `recall/remember` |
+| Memória do último local (ponto de partida da busca) | `VillageRecord.lastResource`, `recall/remember`, `GatherTask.beginSearch` |
+| Recursos de caverna → mina | `Sources.MINABLE/MINE_FIRST`, `GatherTask.nextArea` (0 saltos) |
 | Replantio e colheita de folhas | `BuilderController.harvestLeafNear/replantIfTreeGone` |
 | Afloramento (não cavar para baixo) e desenterro | `ai/ResourceFinder.outcrop`, `BuilderController.buried/unstick` |
 

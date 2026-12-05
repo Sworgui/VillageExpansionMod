@@ -1735,11 +1735,14 @@ public final class BuilderController {
         int cz;
         boolean centered;
         int hops;
-        boolean recallTried;
+        Walker memWalk;
         final List<int[]> searched = new ArrayList<>();
         Walker hopWalk;
         int[] hopTarget;
         // cascalheira (terra/areia/cascalho/argila)
+        boolean isLog;
+        boolean finishing;
+        int finishCut;
         boolean pitOff;
         BlockPos pitSite;
         Walker pitWalk;
@@ -1761,10 +1764,13 @@ public final class BuilderController {
             goal = stockCount(item) + count;
             goalText = shortId(item) + " x" + count;
             targetText = shortId(item);
+            isLog = Sources.blocks(item).stream()
+                    .anyMatch(b -> Registries.BLOCK.getId(b).getPath().endsWith("_log"));
         }
 
         @Override
         void abort() {
+            memWalk = null;
             releaseMine(mine);
             releaseMine(pitMine);
             if (pitLease != null) {
@@ -1785,7 +1791,7 @@ public final class BuilderController {
 
         @Override
         Result tick() {
-            if (stockCount(item) >= goal) {
+            if (stockCount(item) >= goal && !keepFinishingTree(world.getTime())) {
                 if (pitLease != null) {
                     BuilderManager.leases(world).release(pitLease, rec.id);
                     pitLease = null;
@@ -1951,6 +1957,94 @@ public final class BuilderController {
             return Sources.minable(item);
         }
 
+        /**
+         * Já tem a madeira que precisava, mas a árvore começada ainda está de pé: termina de derrubá-la em vez
+         * de deixar um tronco cortado no meio (é também o que permite replantar a muda na base).
+         */
+        private boolean keepFinishingTree(long now) {
+            if (!isLog || finishCut >= 48) {
+                return finishing && mine != null;
+            }
+            if (mine != null) {
+                return finishing;
+            }
+            BlockPos rest = treeRemnant();
+            if (rest == null) {
+                return false;
+            }
+            finishing = true;
+            finishCut++;
+            BuilderManager.leases(world).tryAcquire(Long.toString(rest.asLong()), rec.id, now, 600);
+            mine = new MineSession(BuilderController.this, rest, world.getBlockState(rest).getBlock(), true);
+            lastFound = rest;
+            targetText = "terminando a árvore";
+            return true;
+        }
+
+        /** Tronco que sobrou da árvore que ele estava cortando (até 2 blocos em volta, subindo). */
+        private BlockPos treeRemnant() {
+            if (lastFound == null) {
+                return null;
+            }
+            BlockPos best = null;
+            double bd = Double.MAX_VALUE;
+            for (BlockPos p : BlockPos.iterate(lastFound.add(-2, -5, -2), lastFound.add(2, 14, 2))) {
+                if (rejected.contains(p.asLong())) {
+                    continue;
+                }
+                BlockState s = world.getBlockState(p);
+                if (!s.isIn(BlockTags.LOGS) || !Natural.outsideProjects(p, data.projects())) {
+                    continue;
+                }
+                double d = p.getSquaredDistance(v.getBlockPos());
+                if (d < bd) {
+                    bd = d;
+                    best = p.toImmutable();
+                }
+            }
+            return best;
+        }
+
+        /**
+         * Ponto de partida da busca: o último local onde a vila conseguiu esse recurso (o villager vai até lá e
+         * procura mais por ali). Sem último local, o raio parte de onde ele está.
+         */
+        private void beginSearch(VillageRecord vil) {
+            centered = true;
+            BlockPos r = recall(vil, item);
+            if (r != null) {
+                cx = r.getX();
+                cz = r.getZ();
+                lastFound = r;
+                BlockPos g = groundPoint(r.getX(), r.getZ());
+                if (g != null && !v.getBlockPos().isWithinDistance(g, 16)) {
+                    memWalk = new Walker(surfacePoints(v.getBlockPos(), g), false);
+                }
+            } else {
+                cx = v.getBlockX();
+                cz = v.getBlockZ();
+            }
+            searched.add(new int[]{cx, cz});
+        }
+
+        private Result travelToMemory(long now) {
+            setState(BuilderState.TRAVELING_TO_RESOURCE);
+            targetText = shortId(item) + " (último local)";
+            Walker.Status st = memWalk.tick(BuilderController.this, now, 2.5);
+            if (st == Walker.Status.RUNNING) {
+                return Result.RUNNING;
+            }
+            memWalk = null;
+            if (st == Walker.Status.FAILED) {
+                // não deu para chegar ao último local: procura de onde está
+                cx = v.getBlockX();
+                cz = v.getBlockZ();
+                lastFound = null;
+                finder = null;
+            }
+            return Result.RUNNING;
+        }
+
         private Result tickSurface(long now) {
             VillageRecord vil = villageFor();
             double vx = vil.center.getX();
@@ -1960,11 +2054,10 @@ public final class BuilderController {
             if (mine == null) {
                 setState(BuilderState.SEARCHING_RESOURCE);
                 if (!centered) {
-                    // sempre começa onde o villager está; o último local conhecido é o primeiro destino depois
-                    cx = v.getBlockX();
-                    cz = v.getBlockZ();
-                    searched.add(new int[]{cx, cz});
-                    centered = true;
+                    beginSearch(vil);
+                }
+                if (memWalk != null) {
+                    return travelToMemory(now);
                 }
                 if (finder == null) {
                     int ox = lastFound != null ? lastFound.getX() : cx;
@@ -2048,23 +2141,9 @@ public final class BuilderController {
          */
         private Result nextArea(VillageRecord vil, long now) {
             int radius = ModConfig.surfaceSearchRadius;
-            if (!recallTried) {
-                // a área atual não tinha nada: o atalho é o último lugar onde a vila conseguiu esse recurso
-                recallTried = true;
-                BlockPos r = recall(vil, item);
-                if (r != null && Math.hypot(r.getX() - cx, r.getZ() - cz) > radius * 0.75) {
-                    BlockPos g = groundPoint(r.getX(), r.getZ());
-                    if (g != null) {
-                        hopTarget = new int[]{r.getX(), r.getZ()};
-                        hopWalk = new Walker(surfacePoints(v.getBlockPos(), g), false);
-                        targetText = shortId(item) + " (último local)";
-                        progress();
-                        return Result.RUNNING;
-                    }
-                }
-            }
             boolean viaMine = minable() && ModConfig.mineEnabled && !surfaceOnly;
-            int maxHops = viaMine ? Math.min(ModConfig.surfaceMaxHops, 2) : ModConfig.surfaceMaxHops;
+            // recurso de caverna sem nada por perto: não fica andando pela superfície, vai para a mina
+            int maxHops = viaMine ? 0 : ModConfig.surfaceMaxHops;
             while (hops < maxHops) {
                 int[] nx = SearchHops.next(vil.center.getX(), vil.center.getZ(), cx, cz, searched, 2 * radius, radius,
                         zoneRadius(vil), ModConfig.surfaceMaxDistance);
@@ -2127,10 +2206,10 @@ public final class BuilderController {
             if (sheep == null || !sheep.isAlive() || sheep.isSheared()) {
                 setState(BuilderState.SEARCHING_RESOURCE);
                 if (!centered) {
-                    cx = v.getBlockX();
-                    cz = v.getBlockZ();
-                    searched.add(new int[]{cx, cz});
-                    centered = true;
+                    beginSearch(vil);
+                }
+                if (memWalk != null) {
+                    return travelToMemory(now);
                 }
                 int r = ModConfig.surfaceSearchRadius;
                 // ovelhas de criadouros da vila valem normalmente: não há filtro de zona aqui
@@ -2416,6 +2495,10 @@ public final class BuilderController {
         boolean ready;
         long leaseRenew;
         String leaseKey;
+        BlockPos spot;
+        final Set<Long> badSpots = new HashSet<>();
+        long travelSince;
+        int placeFails;
 
         CraftTask(PlanStep step) {
             this.step = step;
@@ -2471,8 +2554,20 @@ public final class BuilderController {
                     return Result.FAILED;
                 }
             }
-            if (station() != Station.NONE && !ready) {
-                return prepareStation(now);
+            if (station() != Station.NONE) {
+                if (stationPos != null && !world.getBlockState(stationPos).isOf(stationBlock())) {
+                    // a estação sumiu no meio do trabalho (outro villager, explosão, água...): arruma outra
+                    if (temp) {
+                        rec.tempStation = null;
+                        data.markDirty();
+                        temp = false;
+                    }
+                    stationPos = null;
+                    ready = false;
+                }
+                if (!ready) {
+                    return prepareStation(now);
+                }
             }
             if (stationPos != null && v.squaredDistanceTo(Vec3d.ofCenter(stationPos)) > 25) {
                 nav.go(stationPos, 2.5, now);
@@ -2510,7 +2605,7 @@ public final class BuilderController {
 
         private Result prepareStation(long now) {
             setState(BuilderState.USING_WORKSTATION);
-            if (stationPos == null) {
+            if (stationPos == null && spot == null) {
                 BlockPos found = findStation(stationBlock(), 12);
                 boolean furnace = station() == Station.FURNACE;
                 if (found != null) {
@@ -2526,10 +2621,16 @@ public final class BuilderController {
                 if (stationPos == null) {
                     String itemId = Registries.ITEM.getId(stationBlock().asItem()).toString();
                     if (available(itemId) >= 1) {
-                        if (!placeTemp(itemId)) {
-                            lastError = "sem espaço para colocar a estação";
+                        // espaço livre mais próximo com base sólida e seca (se ele estiver na água, em terra)
+                        spot = Stand.placeSpot(world, v, stationBlock(), 5, badSpots);
+                        if (spot == null) {
+                            spot = Stand.placeSpot(world, v, stationBlock(), 12, badSpots);
+                        }
+                        if (spot == null) {
+                            lastError = "sem espaço sólido para colocar a estação";
                             return Result.FAILED;
                         }
+                        travelSince = now;
                     } else if (found != null) {
                         waitReason = "estação ocupada por outro construtor";
                         return Result.RUNNING;
@@ -2538,6 +2639,37 @@ public final class BuilderController {
                         return Result.FAILED;
                     }
                 }
+            }
+            if (spot != null) {
+                targetText = "espaço para a estação";
+                double reach = ModConfig.buildReach;
+                if (v.getEyePos().squaredDistanceTo(Vec3d.ofCenter(spot)) > reach * reach) {
+                    BlockPos stand = Stand.standNextTo(world, spot);
+                    if (stand == null || now - travelSince > ModConfig.navTimeoutTicks) {
+                        badSpots.add(spot.asLong()); // não dá para chegar: outro espaço
+                        spot = null;
+                        return Result.RUNNING;
+                    }
+                    nav.go(stand, 1.4, now);
+                    progress();
+                    return Result.RUNNING;
+                }
+                nav.clear();
+                if (!Stand.placeable(world, v, stationBlock(), spot) || !placeAt(spot)) {
+                    // ficou ocupado nesse meio tempo (ou a colocação falhou): procura outro espaço
+                    badSpots.add(spot.asLong());
+                    spot = null;
+                    if (++placeFails >= 8) {
+                        lastError = "não consegui colocar a estação em nenhum espaço";
+                        return Result.FAILED;
+                    }
+                    return Result.RUNNING;
+                }
+                spot = null;
+                progress();
+            }
+            if (stationPos == null) {
+                return Result.RUNNING;
             }
             if (v.squaredDistanceTo(Vec3d.ofCenter(stationPos)) > 9) {
                 nav.go(stationPos, 2.5, now);
@@ -2549,30 +2681,27 @@ public final class BuilderController {
             return Result.RUNNING;
         }
 
-        private boolean placeTemp(String itemId) {
-            BlockPos base = v.getBlockPos();
-            for (Direction d : Direction.Type.HORIZONTAL) {
-                BlockPos p = base.offset(d);
-                BlockPos below = p.down();
-                if (world.getBlockState(p).isAir() && world.getBlockState(below).isSideSolidFullSquare(world, below, Direction.UP)
-                        && world.canPlace(stationBlock().getDefaultState(), p, ShapeContext.absent())) {
-                    if (!consume(itemId, 1)) {
-                        return false;
-                    }
-                    world.setBlockState(p, stationBlock().getDefaultState(), Block.NOTIFY_ALL);
-                    rec.tempStation = p.toImmutable();
-                    rec.tempStationBlock = Registries.BLOCK.getId(stationBlock()).toString();
-                    data.markDirty();
-                    stationPos = p.toImmutable();
-                    temp = true;
-                    if (station() == Station.FURNACE) {
-                        leaseKey = Long.toString(p.asLong());
-                        BuilderManager.leases(world).tryAcquire(leaseKey, rec.id, world.getTime(), 400);
-                    }
-                    return true;
-                }
+        private boolean placeAt(BlockPos p) {
+            String itemId = Registries.ITEM.getId(stationBlock().asItem()).toString();
+            if (available(itemId) < 1 || !consume(itemId, 1)) {
+                return false;
             }
-            return false;
+            if (!world.setBlockState(p, stationBlock().getDefaultState(), Block.NOTIFY_ALL)) {
+                addStock(itemId, 1);
+                return false;
+            }
+            v.getLookControl().lookAt(Vec3d.ofCenter(p));
+            v.swingHand(Hand.MAIN_HAND);
+            rec.tempStation = p.toImmutable();
+            rec.tempStationBlock = Registries.BLOCK.getId(stationBlock()).toString();
+            data.markDirty();
+            stationPos = p.toImmutable();
+            temp = true;
+            if (station() == Station.FURNACE) {
+                leaseKey = Long.toString(p.asLong());
+                BuilderManager.leases(world).tryAcquire(leaseKey, rec.id, world.getTime(), 400);
+            }
+            return true;
         }
     }
 

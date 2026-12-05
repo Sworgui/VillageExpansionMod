@@ -133,11 +133,16 @@ final class ResourceFinder {
                 continue;
             }
             int surface = w.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, x, z) - 1;
-            int y0 = Math.max(bottom, Math.min(origin.getY(), surface + 20) - 8);
-            int y1 = Math.min(top, origin.getY() + 14);
+            int y0;
+            int y1;
             if (underground) {
                 y0 = Math.max(bottom, origin.getY() - 12);
                 y1 = Math.min(top, origin.getY() + 12);
+            } else {
+                // a faixa acompanha a superfície DESTA coluna, não a altura da origem: assim uma árvore
+                // numa colina alta (ou um afloramento numa encosta) também entra na busca
+                y0 = Math.max(bottom, Math.min(origin.getY() - 4, surface - 10));
+                y1 = Math.min(top, surface + 18);
             }
             for (int y = y0; y <= y1 && cands.size() < 48; y++) {
                 BlockPos p = new BlockPos(x, y, z);

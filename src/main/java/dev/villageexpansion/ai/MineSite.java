@@ -141,10 +141,14 @@ final class MineSite {
         return m;
     }
 
+    /** Profundidade a mais que cada etapa da mina desce: a mina avança aos poucos, minerando no caminho. */
+    static final int STEP = 24;
+
     private static int targetFor(ServerWorld w, int entranceY, int wantY) {
         int target = entranceY - MIN_DEPTH;
         if (wantY != Integer.MAX_VALUE) {
-            target = Math.min(target, wantY);
+            // nunca cava a descida inteira de uma vez: o minério do caminho já é aproveitado
+            target = Math.min(target, Math.max(wantY, entranceY - MIN_DEPTH - STEP));
         }
         return Math.max(w.getBottomY() + 8, target);
     }
@@ -153,7 +157,7 @@ final class MineSite {
     static MineRecord.Level levelFor(ServerWorld w, BuilderSavedData data, MineRecord m, int wantY) {
         MineRecord.Level deepest = m.deepest();
         if (wantY != Integer.MAX_VALUE && deepest.hubY - wantY > 12 && deepest.hubY - 9 >= w.getBottomY() + 8) {
-            int target = Math.max(w.getBottomY() + 8, Math.min(wantY, deepest.hubY - 9));
+            int target = Math.max(w.getBottomY() + 8, Math.max(Math.min(wantY, deepest.hubY - 9), deepest.hubY - STEP));
             MinePlan.Ramp r = MinePlan.ramp(deepest.hubX + MinePlan.DX[deepest.hubDir] * 2, deepest.hubY - 1,
                     deepest.hubZ + MinePlan.DZ[deepest.hubDir] * 2, deepest.hubDir, target, ModConfig.mineRampRun);
             int idx = m.levels.size();
