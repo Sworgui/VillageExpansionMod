@@ -34,6 +34,12 @@ Para outra versão, altere `gradle.properties` e `fabric.mod.json` e corrija o q
   dela ao sino (ou à rede de caminhos já feita). Em planície, savana, taiga e neve é *dirt path* feito com a pá, sem
   material; no deserto é *smooth sandstone* (com material, como no jogo). O traçado segue o relevo (sobe no máximo
   1 bloco por passo), desvia das casas e da água e deixa pequenas falhas de grama, como as ruas geradas pelo jogo.
+- **Ordem da obra: estrutura antes do acabamento.** A casa é levantada inteira de baixo para cima (piso, paredes,
+  telhado) e só então vêm tocha, cama, porta, alçapão, placa, tapete, vaso e mobília. Enquanto houver buraco na
+  estrutura, o acabamento não começa, e uma passada que esbarre em material faltando para a estrutura é
+  interrompida ali mesmo — nada de telhado e tochas sobre parede nenhuma. Na última tentativa o acabamento entra
+  assim mesmo, para a casa não ficar eternamente pela metade.
+- Obras começadas em versões anteriores do mod recalculam o que já está pronto olhando o mundo, bloco a bloco.
 - **Obra incompleta não é obra pronta**: blocos deixados de lado por falta de material não concluem a casa. A obra
   volta para a fila com 2 minutos de espera e é retomada (até 3 tentativas); a tag diz
   "casa incompleta: faltam N blocos". Antes disso o construtor podia ficar com "nenhuma construção necessária"

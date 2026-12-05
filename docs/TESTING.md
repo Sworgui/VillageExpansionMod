@@ -25,6 +25,8 @@ inteira antes da segunda).
 Nada disso roda sem o Minecraft: pilar, abertura de caminho, saída de buraco, fila do depósito e estações
 temporárias (`Pillar`, `PathClear`, `GatherTask.refillPatch`, `CraftTask`) só têm verificação de sintaxe.
 
+A classificação estrutura × acabamento (`Blueprint.isTrim`) usa tags do jogo e só tem verificação de sintaxe.
+
 ## Não coberto por testes automatizados
 A expansão por distância, a limpeza do terreno e a ordem da busca (`SitePlanner.evaluate`, `ClearSiteTask`,
 `GatherTask.nextArea`) também dependem do jogo e só têm verificação de sintaxe.

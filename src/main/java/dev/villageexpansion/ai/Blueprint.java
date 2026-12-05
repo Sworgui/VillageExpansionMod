@@ -22,6 +22,7 @@ import net.minecraft.nbt.NbtElement;
 import net.minecraft.nbt.NbtHelper;
 import net.minecraft.nbt.NbtList;
 import net.minecraft.registry.Registries;
+import net.minecraft.registry.tag.BlockTags;
 import net.minecraft.registry.RegistryEntryLookup;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.state.property.Properties;
@@ -55,6 +56,8 @@ public final class Blueprint {
     public final int sizeY;
     public final int sizeZ;
     public final int beds;
+    /** Índice onde começa o acabamento (tochas, camas, portas, mobília): antes disso é estrutura. */
+    public final int trimStart;
     /** O template tem estação de trabalho (casa de profissão) e não só camas. */
     public final boolean jobSite;
     /** Posição relativa da metade de baixo da porta mais baixa (para ligar o caminho), ou null. */
@@ -90,6 +93,14 @@ public final class Blueprint {
         }
         this.jobSite = job;
         this.doorRel = door;
+        int ts = entries.size();
+        for (int i = 0; i < entries.size(); i++) {
+            if (isTrim(entries.get(i).state())) {
+                ts = i;
+                break;
+            }
+        }
+        this.trimStart = ts;
         int n = entries.size();
         this.parent = new int[n];
         this.dependent = new int[n];
@@ -242,10 +253,50 @@ public final class Blueprint {
             maxZ = Math.max(maxZ, r.getZ());
             list.add(new Entry(r, states.get(i), itemId(states.get(i))));
         }
-        list.sort(Comparator.<Entry>comparingInt(e -> e.rel().getY())
-                .thenComparingInt(e -> e.rel().getX()).thenComparingInt(e -> e.rel().getZ()));
+        // Primeiro a estrutura inteira (de baixo para cima), só depois o acabamento: tocha, cama, porta e
+        // mobília. Assim uma obra que pare por falta de material fica com as paredes de pé, e não com tochas
+        // e móveis soltos no ar.
+        Comparator<Entry> byLayer = Comparator.<Entry>comparingInt(e -> e.rel().getY())
+                .thenComparingInt(e -> e.rel().getX()).thenComparingInt(e -> e.rel().getZ());
+        List<Entry> structure = new ArrayList<>();
+        List<Entry> trim = new ArrayList<>();
+        for (Entry e : list) {
+            (isTrim(e.state()) ? trim : structure).add(e);
+        }
+        structure.sort(byLayer);
+        trim.sort(byLayer);
+        list.clear();
+        list.addAll(structure);
+        list.addAll(trim);
         return new Blueprint(templateId, List.copyOf(list), maxX + 1, maxY + 1, maxZ + 1);
     }
+
+    /**
+     * Acabamento: o que vai por último, depois de a casa estar de pé. São as peças que dependem de uma parede,
+     * de um piso ou do interior pronto — tochas, placas, camas, portas, alçapões, tapetes, vasos, trilhos,
+     * mobília e estações de trabalho.
+     */
+    static boolean isTrim(BlockState s) {
+        Block b = s.getBlock();
+        if (WORKSTATIONS.contains(b) || b == Blocks.CHEST || b == Blocks.TRAPPED_CHEST
+                || b == Blocks.CRAFTING_TABLE || b == Blocks.FURNACE || b == Blocks.BELL
+                || b == Blocks.TORCH || b == Blocks.WALL_TORCH || b == Blocks.SOUL_TORCH
+                || b == Blocks.SOUL_WALL_TORCH || b == Blocks.LANTERN || b == Blocks.SOUL_LANTERN
+                || b == Blocks.LADDER || b == Blocks.VINE || b == Blocks.CAMPFIRE || b == Blocks.FLOWER_POT) {
+            return true;
+        }
+        return s.isIn(BlockTags.BEDS) || s.isIn(BlockTags.DOORS) || s.isIn(BlockTags.TRAPDOORS)
+                || s.isIn(BlockTags.SIGNS) || s.isIn(BlockTags.WALL_SIGNS) || s.isIn(BlockTags.BUTTONS)
+                || s.isIn(BlockTags.PRESSURE_PLATES) || s.isIn(BlockTags.WOOL_CARPETS)
+                || s.isIn(BlockTags.FLOWER_POTS) || s.isIn(BlockTags.RAILS) || s.isIn(BlockTags.SAPLINGS)
+                || s.isIn(BlockTags.SMALL_FLOWERS) || s.isIn(BlockTags.CANDLES);
+    }
+
+    /**
+     * Versão da ordem de construção. Mudou a ordem? Obras em andamento recalculam o que já está pronto
+     * olhando o mundo, em vez de embaralhar o progresso salvo.
+     */
+    public static final int ORDER_VERSION = 2;
 
     /** Troca madeira pelo bioma e simplifica cores (cama/tapete/lã -> branco, que um pastor/ovelha fornece). */
     static BlockState adapt(BlockState st, String wood) {

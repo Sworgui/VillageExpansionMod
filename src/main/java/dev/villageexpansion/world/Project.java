@@ -38,6 +38,8 @@ public final class Project {
     public boolean woodLocked;
     /** Quantas vezes a obra foi retomada por falta de material (evita "casa pronta" com blocos faltando). */
     public int retries;
+    /** Versão da ordem de construção usada por esta obra (para recalcular o progresso quando a ordem muda). */
+    public int bpVersion;
     /** Já foi tentado um caminho ligando esta obra à vila (dá certo ou não, não se tenta de novo). */
     public boolean pathDone;
     /** O terreno da obra já foi limpo (árvores e vegetação retiradas, com os recursos aproveitados). */
@@ -97,6 +99,7 @@ public final class Project {
         n.putString("wood", wood == null ? "" : wood);
         n.putBoolean("woodLocked", woodLocked);
         n.putInt("retries", retries);
+        n.putInt("bpVersion", bpVersion);
         n.putBoolean("pathDone", pathDone);
         n.putBoolean("cleared", cleared);
         NbtCompound subs = new NbtCompound();
@@ -142,6 +145,7 @@ public final class Project {
         p.wood = w.isEmpty() ? null : w;
         p.woodLocked = n.getBoolean("woodLocked");
         p.retries = n.getInt("retries");
+        p.bpVersion = n.getInt("bpVersion");
         p.pathDone = n.getBoolean("pathDone");
         p.cleared = n.getBoolean("cleared");
         NbtCompound subs = n.getCompound("subs");

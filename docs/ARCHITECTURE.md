@@ -38,6 +38,7 @@
 | Cascalheira (local, células, progresso) | `ai/TerrainPit`, `VillageRecord.pit/pitDone` |
 | Classificação moradia × profissão | `ai/Blueprint.jobSite/doorRel`, `ai/HouseTemplates.pick(..., job)` |
 | Fila de obras (casa → caminho → profissão → sino) | `BuilderController.queueNewWork/queuePath/needsJobSite` |
+| Ordem estrutura → acabamento | `Blueprint.isTrim/trimStart/ORDER_VERSION`, `PlaceTask`, `resyncProgress` |
 | Retomada de obra incompleta | `BuilderController.completeProject`, `Project.retries` |
 | Zona de coleta que cresce com a vila | `BuilderController.zoneRadius`, `SitePlanner.spread` |
 | Expansão por distância entre construções | `SitePlanner.evaluate(..., keepAway)`, `SiteSearchTask.searchLimit` |

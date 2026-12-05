@@ -358,6 +358,9 @@ public final class BuilderController {
             nextDecision = now + 20;
             return;
         }
+        if (p.bpVersion != Blueprint.ORDER_VERSION) {
+            resyncProgress(p);
+        }
         refreshPalette();
         if (p.status == Project.Status.PLANNED) {
             p.status = Project.Status.BUILDING;
@@ -634,6 +637,30 @@ public final class BuilderController {
             }
         }
         return null;
+    }
+
+    /**
+     * A ordem de construção mudou (ou o progresso salvo não bate com o mundo): remarca o que já está colocado
+     * olhando bloco a bloco, em vez de confiar nos índices antigos.
+     */
+    private void resyncProgress(Project p) {
+        int already = 0;
+        p.done.clear();
+        p.skipped.clear();
+        for (int i = 0; i < bp.size(); i++) {
+            BlockPos pos = p.origin.add(bp.entries.get(i).rel());
+            if (!world.getChunkManager().isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) {
+                continue;
+            }
+            if (world.getBlockState(pos).getBlock() == effState(i).getBlock()) {
+                p.done.set(i);
+                already++;
+            }
+        }
+        p.bpVersion = Blueprint.ORDER_VERSION;
+        data.markDirty();
+        ModConfig.LOG.info("Obra {}: progresso remarcado pelo mundo ({} de {} blocos prontos)",
+                p.id, already, bp.size());
     }
 
     private void completeProject(long now) {
@@ -3273,6 +3300,13 @@ public final class BuilderController {
                         continue;
                     }
                 }
+                if (idx >= bp.trimStart && project.retries < 2
+                        && project.skipped.previousSetBit(bp.trimStart - 1) >= 0) {
+                    // a casa ainda tem buraco na estrutura: nada de tocha e mobília antes das paredes
+                    lastError = "faltam blocos da estrutura; o acabamento fica para depois";
+                    completeProject(now);
+                    return Result.DONE;
+                }
                 BlockPos pos = project.origin.add(bp.entries.get(idx).rel());
                 BlockState want = effState(idx);
                 if (!world.getChunkManager().isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) {
@@ -3291,6 +3325,12 @@ public final class BuilderController {
                     if (infeasibleCount.getOrDefault(item, 0) >= 3 && !trySubstitute(item, now)) {
                         project.skipped.set(idx);
                         data.markDirty();
+                        if (idx < bp.trimStart && project.retries < 2) {
+                            // buraco na estrutura: para a passada aqui em vez de erguer o telhado sem parede
+                            lastError = "sem " + shortId(item) + " para a estrutura; nova tentativa em 2 min";
+                            completeProject(now);
+                            return Result.DONE;
+                        }
                         idx++;
                         continue;
                     }
