@@ -141,10 +141,12 @@ final class MineSession {
         if (p < 1f) {
             return Result.RUNNING;
         }
-        // quebra
+        // quebra (no subsolo, antes veda água/lava encostadas e depois deixa uma placa sem texto)
+        List<MineHazards.Sign> signs = MineHazards.underground(w, cur) ? MineHazards.prepare(c, cur) : List.of();
         List<ItemStack> drops = harvest && wantDrops
                 ? Block.getDroppedStacks(cs, w, cur, w.getBlockEntity(cur), v, hand) : List.of();
         w.breakBlock(cur, false, v);
+        MineHazards.place(w, signs);
         w.setBlockBreakingInfo(v.getId(), cur, -1);
         progress.remove(cur.asLong());
         animPos = null;

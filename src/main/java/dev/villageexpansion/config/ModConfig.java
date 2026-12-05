@@ -35,6 +35,22 @@ public final class ModConfig {
     public static int navTimeoutTicks = 300;
     public static boolean allowElevatedTeleport = true;
     public static int maxVillageRadius = 80;
+    /** Raio (em blocos) ao redor do centro da vila: árvores e minérios aqui dentro NÃO são colhidos; casas ficam aqui. */
+    public static int villageRadius = 48;
+    /** Raio de busca na superfície a partir de onde o construtor está. */
+    public static int surfaceSearchRadius = 30;
+    /** Quantas buscas extras (saltos de um diâmetro) antes de desistir ou ir para a mina. */
+    public static int surfaceMaxHops = 8;
+    /** Distância máxima do centro da vila que a busca na superfície pode alcançar. */
+    public static int surfaceMaxDistance = 300;
+    public static boolean mineEnabled = true;
+    /** Distância do centro da vila até a entrada da mina. */
+    public static int mineMinDistance = 60;
+    public static int mineMaxDistance = 110;
+    public static int mineRampRun = 24;
+    public static int mineMaxCorridors = 56;
+    /** Se o caminho dentro da mina travar, teletransporta o construtor até o próximo ponto da rota. */
+    public static boolean mineTeleportFallback = true;
 
     public static void load() {
         Path file = FabricLoader.getInstance().getConfigDir().resolve("villageexpansion.properties");
@@ -61,6 +77,16 @@ public final class ModConfig {
         navTimeoutTicks = clamp(num(p, "navTimeoutTicks", navTimeoutTicks), 60, 2400);
         allowElevatedTeleport = bool(p, "allowElevatedTeleport", allowElevatedTeleport);
         maxVillageRadius = clamp(num(p, "maxVillageRadius", maxVillageRadius), 24, 160);
+        villageRadius = clamp(num(p, "villageRadius", villageRadius), 24, 128);
+        surfaceSearchRadius = clamp(num(p, "surfaceSearchRadius", surfaceSearchRadius), 12, 48);
+        surfaceMaxHops = clamp(num(p, "surfaceMaxHops", surfaceMaxHops), 0, 30);
+        surfaceMaxDistance = clamp(num(p, "surfaceMaxDistance", surfaceMaxDistance), 60, 1000);
+        mineEnabled = bool(p, "mineEnabled", mineEnabled);
+        mineMinDistance = clamp(num(p, "mineMinDistance", mineMinDistance), 32, 200);
+        mineMaxDistance = clamp(num(p, "mineMaxDistance", mineMaxDistance), mineMinDistance + 10, 300);
+        mineRampRun = clamp(num(p, "mineRampRun", mineRampRun), 8, 48);
+        mineMaxCorridors = clamp(num(p, "mineMaxCorridors", mineMaxCorridors), 2, 400);
+        mineTeleportFallback = bool(p, "mineTeleportFallback", mineTeleportFallback);
         save(file);
     }
 
@@ -81,6 +107,16 @@ public final class ModConfig {
         p.setProperty("navTimeoutTicks", String.valueOf(navTimeoutTicks));
         p.setProperty("allowElevatedTeleport", String.valueOf(allowElevatedTeleport));
         p.setProperty("maxVillageRadius", String.valueOf(maxVillageRadius));
+        p.setProperty("villageRadius", String.valueOf(villageRadius));
+        p.setProperty("surfaceSearchRadius", String.valueOf(surfaceSearchRadius));
+        p.setProperty("surfaceMaxHops", String.valueOf(surfaceMaxHops));
+        p.setProperty("surfaceMaxDistance", String.valueOf(surfaceMaxDistance));
+        p.setProperty("mineEnabled", String.valueOf(mineEnabled));
+        p.setProperty("mineMinDistance", String.valueOf(mineMinDistance));
+        p.setProperty("mineMaxDistance", String.valueOf(mineMaxDistance));
+        p.setProperty("mineRampRun", String.valueOf(mineRampRun));
+        p.setProperty("mineMaxCorridors", String.valueOf(mineMaxCorridors));
+        p.setProperty("mineTeleportFallback", String.valueOf(mineTeleportFallback));
         try (Writer w = Files.newBufferedWriter(file)) {
             p.store(w, "Village Expansion");
         } catch (IOException e) {

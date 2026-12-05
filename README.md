@@ -25,6 +25,31 @@ Para outra versão, altere `gradle.properties` e `fabric.mod.json` e corrija o q
 - O texto acima da cabeça mostra estado/objetivo/alvo/erro (config `debug`).
 - Config: `config/villageexpansion.properties`.
 
+## Busca de recursos e mina (v2)
+**Superfície** (`surfaceSearchRadius`, padrão 30):
+1. O construtor procura o recurso num raio de 30 blocos de onde está. Árvores, minérios e demais blocos dentro do
+   raio `villageRadius` (padrão 48) do centro da vila são **ignorados** (ovelhas de criadouros da vila valem).
+2. Se não achar, anda **um diâmetro (60 blocos) em linha reta**, afastando-se da vila, e começa uma nova busca ali
+   (até `surfaceMaxHops` vezes, no máximo `surfaceMaxDistance` do centro da vila). A busca olha os blocos de **todos
+   os biomas** da região, não só o do projeto; se a madeira do bioma da casa não existir por perto e a casa ainda não
+   tem blocos, a casa passa a usar a madeira mais comum das árvores ao redor.
+
+**Mina compartilhada** (uma por vila; `mineEnabled`): minerais que só existem no subsolo (deepslate, diamante, ouro,
+obsidiana) vão direto para a mina; os demais (pedra, carvão, ferro, cobre...) vão depois de 2 saltos sem sucesso.
+- A **entrada** fica entre `mineMinDistance` (60, sempre além de `villageRadius`+14) e `mineMaxDistance` (110) do
+  centro da vila, para não tocar nas casas.
+- Estrutura de mina abandonada: **rampa larga 3x3, diagonal (1:1)**, com patamares e curvas, de **pelo menos 22 blocos**
+  de profundidade; no fundo um patamar-central de onde saem **corredores 3x3** com **suportes de madeira** (cercas +
+  tábuas) a cada 4 blocos, **tochas** nas paredes e **baús** com o loot de `abandoned_mineshaft`.
+- **Ir e voltar**: a mina é uma árvore de trechos salva no mundo; o construtor entra/sai pela rota (pontos de passagem).
+  Se o caminho travar, ele é teletransportado ao próximo ponto (`mineTeleportFallback`).
+- **Todos os construtores usam a mesma mina**; cada um reserva um trecho por vez e, no máximo, abre novos corredores
+  (ou um nível mais fundo se o minério preferido estiver abaixo).
+- **Água e lava**: antes de quebrar um bloco no subsolo, fluidos encostados nele são trocados por **pedregulho** e,
+  depois, uma **placa sem texto** é colocada no ponto.
+- Suprimentos (tochas, cercas, tábuas) são planejados antes de entrar na mina e nunca tiram da casa em construção;
+  se não houver, a mina é escavada sem eles e eles são colocados numa revisita quando houver material.
+
 ## Mods e datapacks
 - **Receitas**: lidas do RecipeManager (qualquer mod), com preferência a receitas vanilla viáveis.
 - **Biomas**: `BiomePalette.register(biomeId, madeira, estilo)` (ou tags de bioma como reserva).

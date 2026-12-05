@@ -22,12 +22,19 @@ final class ResourceFinder {
     record Found(BlockPos target, BlockPos stand) {
     }
 
+    /** Filtro de colunas (x, z): colunas rejeitadas nem são examinadas (ex.: zona da vila). */
+    interface ColumnFilter {
+        boolean ok(int x, int z);
+    }
+
     private final ServerWorld w;
     private final Set<Block> blocks;
     private final BlockPos origin;
     private final int maxRadius;
     private final Set<Long> rejected;
     private final Predicate<BlockPos> available;
+    private final ColumnFilter columns;
+    private boolean underground;
     private final List<BlockPos> cands = new ArrayList<>();
     private int radius;
     private int k;
@@ -35,12 +42,24 @@ final class ResourceFinder {
 
     ResourceFinder(ServerWorld w, Set<Block> blocks, BlockPos origin, int maxRadius, Set<Long> rejected,
                    Predicate<BlockPos> available) {
+        this(w, blocks, origin, maxRadius, rejected, available, null);
+    }
+
+    ResourceFinder(ServerWorld w, Set<Block> blocks, BlockPos origin, int maxRadius, Set<Long> rejected,
+                   Predicate<BlockPos> available, ColumnFilter columns) {
+        this.columns = columns;
         this.w = w;
         this.blocks = blocks;
         this.origin = origin;
         this.maxRadius = maxRadius;
         this.rejected = rejected;
         this.available = available;
+    }
+
+    /** Modo mina: só enxerga minérios expostos ao ar e examina uma faixa vertical ao redor da origem. */
+    ResourceFinder underground() {
+        this.underground = true;
+        return this;
     }
 
     boolean exhausted() {
@@ -96,12 +115,19 @@ final class ResourceFinder {
             int x = origin.getX() + d[0];
             int z = origin.getZ() + d[1];
             used++;
+            if (columns != null && !columns.ok(x, z)) {
+                continue;
+            }
             if (!w.getChunkManager().isChunkLoaded(x >> 4, z >> 4)) {
                 continue;
             }
             int surface = w.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, x, z) - 1;
             int y0 = Math.max(bottom, Math.min(origin.getY(), surface + 20) - 8);
             int y1 = Math.min(top, origin.getY() + 14);
+            if (underground) {
+                y0 = Math.max(bottom, origin.getY() - 12);
+                y1 = Math.min(top, origin.getY() + 12);
+            }
             for (int y = y0; y <= y1 && cands.size() < 48; y++) {
                 BlockPos p = new BlockPos(x, y, z);
                 if (blocks.contains(w.getBlockState(p).getBlock()) && !rejected.contains(p.asLong()) && accessible(p, surface)) {
@@ -120,6 +146,6 @@ final class ResourceFinder {
                 return true;
             }
         }
-        return surface - p.getY() <= 4;
+        return !underground && surface - p.getY() <= 4;
     }
 }

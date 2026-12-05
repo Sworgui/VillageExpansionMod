@@ -8,6 +8,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.registry.Registries;
@@ -25,6 +26,41 @@ public final class Sources {
     }
 
     private static Map<String, Def> table;
+
+    /** Itens que só existem de verdade no subsolo: vão direto para a mina, sem busca na superfície. */
+    private static final Set<String> MINE_FIRST = Set.of("minecraft:cobbled_deepslate", "minecraft:diamond",
+            "minecraft:raw_gold", "minecraft:obsidian");
+    /** Itens que podem ser obtidos na mina (se a superfície não tiver). */
+    private static final Set<String> MINABLE = Set.of("minecraft:cobblestone", "minecraft:cobbled_deepslate",
+            "minecraft:andesite", "minecraft:diorite", "minecraft:granite", "minecraft:coal", "minecraft:raw_iron",
+            "minecraft:raw_copper", "minecraft:raw_gold", "minecraft:diamond", "minecraft:obsidian");
+
+    public static boolean mineFirst(String item) {
+        return MINE_FIRST.contains(item);
+    }
+
+    public static boolean minable(String item) {
+        return MINABLE.contains(item);
+    }
+
+    /** Y (pés) em que o item costuma ser mais abundante; Integer.MAX_VALUE = qualquer profundidade serve. */
+    public static int preferredY(String item) {
+        switch (item) {
+            case "minecraft:raw_iron":
+                return 16;
+            case "minecraft:raw_copper":
+                return 40;
+            case "minecraft:cobbled_deepslate":
+                return -8;
+            case "minecraft:raw_gold":
+                return -16;
+            case "minecraft:diamond":
+            case "minecraft:obsidian":
+                return -54;
+            default:
+                return Integer.MAX_VALUE;
+        }
+    }
 
     public static synchronized void invalidate() {
         table = null;
@@ -63,7 +99,7 @@ public final class Sources {
             }
         }
         fixed(m, "cobblestone", "stone");
-        fixed(m, "cobbled_deepslate", "deepslate", "cobbled_deepslate");
+        fixed(m, "cobbled_deepslate", "deepslate");
         fixed(m, "dirt", "dirt", "grass_block", "podzol", "mycelium");
         fixed(m, "sand", "sand");
         fixed(m, "red_sand", "red_sand");

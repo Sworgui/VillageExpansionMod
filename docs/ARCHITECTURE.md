@@ -17,6 +17,22 @@
 | §12 Persistência | `world/BuilderSavedData` |
 | §13 Debug | `BuilderController.label/updateLabel`, `ModConfig.verbose` |
 
+## Mina e busca em saltos
+| Peça | Onde |
+|---|---|
+| Geometria pura (rampa, corredores, suportes, tochas, baús) | `core/MinePlan` (testado) |
+| Saltos de busca e zona da vila | `core/SearchHops` (testado) |
+| Mina salva (trechos, níveis, progresso) | `world/MineRecord`, `BuilderSavedData.mineOf` |
+| Entrada, níveis, corredores, escolha do trecho | `ai/MineSite` |
+| Escavar coluna, suportes, tochas, baús | `ai/MineWork` |
+| Água/lava: pedregulho + placa vazia | `ai/MineHazards` (chamado também por `MineSession` no subsolo) |
+| Rota ir/voltar | `ai/MineRoute` (árvore de trechos), `ai/Walker` (pontos de passagem) |
+| Ciclo de coleta na mina | `ai/MineGather` |
+| Busca de superfície e saltos | `BuilderController.GatherTask` |
+| Saída da mina | `BuilderController.ExitMineTask`, `insideMine()` |
+
+Estados novos: `TRAVELING_TO_MINE`, `DIGGING_MINE`, `EXITING_MINE`.
+
 ## Integração com o Brain vanilla (sem Mixins)
 A cada tick de mundo, depois das entidades, o controlador escreve `WALK_TARGET` (o `MoveToTargetTask`
 vanilla faz o pathfinding). Com a memória sempre presente, as tarefas vanilla de passeio (que exigem

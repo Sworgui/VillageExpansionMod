@@ -94,6 +94,9 @@ final class Natural {
     static boolean diggable(BlockState s) {
         return s.isIn(BlockTags.DIRT) || s.isIn(BlockTags.SAND) || s.isIn(BlockTags.BASE_STONE_OVERWORLD)
                 || s.isIn(BlockTags.SNOW) || s.isIn(BlockTags.LEAVES) || s.isOf(Blocks.GRAVEL)
-                || s.isOf(Blocks.CLAY) || s.isOf(Blocks.MUD);
+                || s.isOf(Blocks.CLAY) || s.isOf(Blocks.MUD)
+                || s.isIn(BlockTags.COAL_ORES) || s.isIn(BlockTags.IRON_ORES) || s.isIn(BlockTags.COPPER_ORES)
+                || s.isIn(BlockTags.GOLD_ORES) || s.isIn(BlockTags.DIAMOND_ORES) || s.isIn(BlockTags.REDSTONE_ORES)
+                || s.isIn(BlockTags.LAPIS_ORES) || s.isIn(BlockTags.EMERALD_ORES);
     }
 }

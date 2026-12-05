@@ -21,6 +21,7 @@ public final class BuilderSavedData extends PersistentState {
     private final Map<UUID, VillageRecord> villages = new LinkedHashMap<>();
     private final Map<UUID, Project> projects = new LinkedHashMap<>();
     private final Map<UUID, BuilderRecord> builders = new LinkedHashMap<>();
+    private final Map<UUID, MineRecord> mines = new LinkedHashMap<>();
 
     public static BuilderSavedData get(ServerWorld world) {
         return world.getPersistentStateManager().getOrCreate(TYPE, "villageexpansion");
@@ -45,6 +46,24 @@ public final class BuilderSavedData extends PersistentState {
 
     public void put(Project p) {
         projects.put(p.id, p);
+        markDirty();
+    }
+
+    /** A mina ativa da vila (uma só por vila: os construtores compartilham e só criam novos corredores). */
+    public MineRecord mineOf(UUID villageId) {
+        if (villageId == null) {
+            return null;
+        }
+        for (MineRecord m : mines.values()) {
+            if (villageId.equals(m.villageId) && m.status == MineRecord.Status.ACTIVE) {
+                return m;
+            }
+        }
+        return null;
+    }
+
+    public void put(MineRecord m) {
+        mines.put(m.id, m);
         markDirty();
     }
 
@@ -93,6 +112,9 @@ public final class BuilderSavedData extends PersistentState {
         NbtList bl = new NbtList();
         builders.values().forEach(b -> bl.add(b.toNbt()));
         nbt.put("builders", bl);
+        NbtList ml = new NbtList();
+        mines.values().forEach(m -> ml.add(m.toNbt()));
+        nbt.put("mines", ml);
         return nbt;
     }
 
@@ -112,6 +134,11 @@ public final class BuilderSavedData extends PersistentState {
         for (int i = 0; i < bl.size(); i++) {
             BuilderRecord b = BuilderRecord.fromNbt(bl.getCompound(i));
             d.builders.put(b.id, b);
+        }
+        NbtList ml = nbt.getList("mines", NbtElement.COMPOUND_TYPE);
+        for (int i = 0; i < ml.size(); i++) {
+            MineRecord m = MineRecord.fromNbt(ml.getCompound(i));
+            d.mines.put(m.id, m);
         }
         return d;
     }

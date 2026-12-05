@@ -34,6 +34,8 @@ public final class Project {
     public long leaseUntil;
     public long cooldownUntil;
     public long completedAt;
+    /** Madeira escolhida pelo construtor por falta da madeira do bioma: não migrar de volta. */
+    public boolean woodLocked;
     public final BitSet done = new BitSet();
     public final BitSet skipped = new BitSet();
 
@@ -83,6 +85,7 @@ public final class Project {
         n.putString("biome", biome);
         n.putString("style", style);
         n.putString("wood", wood == null ? "" : wood);
+        n.putBoolean("woodLocked", woodLocked);
         n.putInt("sx", sizeX);
         n.putInt("sy", sizeY);
         n.putInt("sz", sizeZ);
@@ -114,6 +117,7 @@ public final class Project {
         p.style = n.getString("style");
         String w = n.getString("wood");
         p.wood = w.isEmpty() ? null : w;
+        p.woodLocked = n.getBoolean("woodLocked");
         p.sizeX = Math.max(1, n.getInt("sx"));
         p.sizeY = Math.max(1, n.getInt("sy"));
         p.sizeZ = Math.max(1, n.getInt("sz"));

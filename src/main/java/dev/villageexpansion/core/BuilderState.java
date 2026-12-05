@@ -16,6 +16,9 @@ public enum BuilderState {
     TRAVELING_TO_BUILD_SITE(1200),
     PLACING_BLOCK(1200),
     RECOVERING(400),
+    TRAVELING_TO_MINE(2400),
+    DIGGING_MINE(3000),
+    EXITING_MINE(2400),
     COMPLETED(100);
 
     private final int timeoutTicks;
