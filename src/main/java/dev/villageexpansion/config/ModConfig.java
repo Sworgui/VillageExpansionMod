@@ -49,6 +49,8 @@ public final class ModConfig {
     public static int mineMaxDistance = 110;
     public static int mineRampRun = 24;
     public static int mineMaxCorridors = 56;
+    /** Quantos corredores novos uma única ida à mina pode abrir (a casa vem antes de continuar a mina). */
+    public static int mineCorridorsPerTrip = 2;
     /** Se o caminho dentro da mina travar, teletransporta o construtor até o próximo ponto da rota. */
     public static boolean mineTeleportFallback = true;
     /** Caminhos (dirt path / smooth sandstone) ligando as obras ao sino. */
@@ -57,6 +59,10 @@ public final class ModConfig {
     public static boolean jobHouses = true;
     /** Distância mínima entre uma obra nova e qualquer construção da vila (casas, sino, mina, cascalheira). */
     public static int minBuildingGap = 10;
+    /** Usar pilar de terra para subir e descer (em vez de teletransporte) ao alcançar alto. */
+    public static boolean pillarEnabled = true;
+    /** Quebrar blocos naturais que atrapalham o caminho quando ele não consegue passar. */
+    public static boolean pathDigging = true;
 
     public static void load() {
         Path file = FabricLoader.getInstance().getConfigDir().resolve("villageexpansion.properties");
@@ -92,10 +98,13 @@ public final class ModConfig {
         mineMaxDistance = clamp(num(p, "mineMaxDistance", mineMaxDistance), mineMinDistance + 10, 300);
         mineRampRun = clamp(num(p, "mineRampRun", mineRampRun), 8, 48);
         mineMaxCorridors = clamp(num(p, "mineMaxCorridors", mineMaxCorridors), 2, 400);
+        mineCorridorsPerTrip = clamp(num(p, "mineCorridorsPerTrip", mineCorridorsPerTrip), 1, 20);
         mineTeleportFallback = bool(p, "mineTeleportFallback", mineTeleportFallback);
         pathsEnabled = bool(p, "pathsEnabled", pathsEnabled);
         jobHouses = bool(p, "jobHouses", jobHouses);
         minBuildingGap = clamp(num(p, "minBuildingGap", minBuildingGap), 2, 48);
+        pillarEnabled = bool(p, "pillarEnabled", pillarEnabled);
+        pathDigging = bool(p, "pathDigging", pathDigging);
         save(file);
     }
 
@@ -125,10 +134,13 @@ public final class ModConfig {
         p.setProperty("mineMaxDistance", String.valueOf(mineMaxDistance));
         p.setProperty("mineRampRun", String.valueOf(mineRampRun));
         p.setProperty("mineMaxCorridors", String.valueOf(mineMaxCorridors));
+        p.setProperty("mineCorridorsPerTrip", String.valueOf(mineCorridorsPerTrip));
         p.setProperty("mineTeleportFallback", String.valueOf(mineTeleportFallback));
         p.setProperty("pathsEnabled", String.valueOf(pathsEnabled));
         p.setProperty("jobHouses", String.valueOf(jobHouses));
         p.setProperty("minBuildingGap", String.valueOf(minBuildingGap));
+        p.setProperty("pillarEnabled", String.valueOf(pillarEnabled));
+        p.setProperty("pathDigging", String.valueOf(pathDigging));
         try (Writer w = Files.newBufferedWriter(file)) {
             p.store(w, "Village Expansion");
         } catch (IOException e) {

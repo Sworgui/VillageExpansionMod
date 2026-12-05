@@ -46,15 +46,15 @@ class MinePlanTest {
     void rampIsWideAndTall() {
         MinePlan.Seg s = MinePlan.ramp(0, 71, 0, 0, 50, 24).segs().get(0);
         List<int[]> cells = MinePlan.cells(s, 5);
-        assertEquals(9, cells.size(), "3 de largura x 3 de altura");
+        assertEquals(MinePlan.WIDTH * MinePlan.HEIGHT, cells.size(), "3 de largura x 4 de altura");
         Set<Integer> ys = new HashSet<>();
         Set<String> xz = new HashSet<>();
         for (int[] p : cells) {
             ys.add(p[1]);
             xz.add(p[0] + "," + p[2]);
         }
-        assertEquals(3, ys.size());
-        assertEquals(3, xz.size());
+        assertEquals(MinePlan.HEIGHT, ys.size(), "pé a teto: " + MinePlan.HEIGHT + " blocos livres");
+        assertEquals(MinePlan.WIDTH, xz.size());
     }
 
     @Test
@@ -193,7 +193,7 @@ class MinePlanTest {
             long posts = f.stream().filter(x -> x.type() == MinePlan.FType.POST).count();
             long beams = f.stream().filter(x -> x.type() == MinePlan.FType.BEAM).count();
             if (c % 4 == 2) {
-                assertEquals(4, posts);
+                assertEquals(2 * (MinePlan.HEIGHT - 1), (int) posts, "dois pilares do piso até embaixo da viga");
                 assertEquals(3, beams);
                 frames++;
             } else {
@@ -255,11 +255,70 @@ class MinePlanTest {
     }
 
     @Test
+    void shellWrapsTheTunnelWithoutTouchingTheOpenSpace() {
+        MinePlan.Seg s = MinePlan.corridor(0, 0, 40, 0, 0);
+        for (int c = 0; c < 6; c++) {
+            Set<String> open = new HashSet<>();
+            for (int[] p : MinePlan.cells(s, c)) {
+                open.add(p[0] + "/" + p[1] + "/" + p[2]);
+            }
+            List<int[]> shell = MinePlan.shell(s, c);
+            assertEquals(2 * MinePlan.HEIGHT + 2 * MinePlan.WIDTH, shell.size(), "duas paredes, piso e teto");
+            for (int[] p : shell) {
+                assertFalse(open.contains(p[0] + "/" + p[1] + "/" + p[2]),
+                        "a casca nunca invade o espaço livre do túnel");
+            }
+        }
+    }
+
+    @Test
+    void shellSitsRightAgainstTheTunnel() {
+        MinePlan.Seg s = MinePlan.corridor(0, 0, 40, 0, 0);
+        List<int[]> cells = MinePlan.cells(s, 3);
+        for (int[] p : MinePlan.shell(s, 3)) {
+            boolean touches = false;
+            for (int[] q : cells) {
+                if (Math.abs(p[0] - q[0]) + Math.abs(p[1] - q[1]) + Math.abs(p[2] - q[2]) == 1) {
+                    touches = true;
+                    break;
+                }
+            }
+            assertTrue(touches, "cada bloco da casca encosta no túnel");
+        }
+    }
+
+    @Test
+    void turnKeepsAThreeByThreeLandingAndChangesDirection() {
+        // rampa indo para leste, desviando para o sul por causa de um rio subterrâneo
+        MinePlan.Ramp t = MinePlan.turn(10, 60, 0, 1, 40, 24);
+        MinePlan.Seg land = t.segs().get(0);
+        assertEquals(MinePlan.Kind.LANDING, land.kind(), "a curva começa com um patamar");
+        assertEquals(3, land.len(), "patamar de 3 colunas (3x3 de piso)");
+        assertEquals(60, land.colY(0));
+        assertEquals(60, land.colY(2), "o patamar é plano");
+        assertEquals(1, land.dir(), "o patamar já sai na direção nova");
+        assertEquals(10, land.x(), "começa colado na última coluna escavada");
+        assertEquals(1, land.z());
+        MinePlan.Seg next = t.segs().get(1);
+        assertEquals(MinePlan.Kind.RAMP, next.kind());
+        assertEquals(1, next.dir(), "a rampa continua na direção nova");
+        assertTrue(next.y() < 60, "e continua descendo");
+        assertTrue(t.hubY() <= 40, "chega à profundidade pedida");
+    }
+
+    @Test
+    void turnAtTargetDepthStopsAtTheLanding() {
+        MinePlan.Ramp t = MinePlan.turn(10, 41, 0, 1, 40, 24);
+        assertEquals(1, t.segs().size(), "já estava fundo: só o patamar");
+        assertEquals(MinePlan.Kind.LANDING, t.segs().get(0).kind());
+    }
+
+    @Test
     void cellOrderIsTopDownCenterFirst() {
         MinePlan.Seg s = MinePlan.corridor(0, 0, 40, 0, 0);
         List<int[]> cells = MinePlan.cells(s, 4);
-        assertEquals(42, cells.get(0)[1]);
-        assertEquals(40, cells.get(8)[1]);
+        assertEquals(40 + MinePlan.HEIGHT - 1, cells.get(0)[1], "começa pelo teto");
+        assertEquals(40, cells.get(cells.size() - 1)[1], "termina no piso");
         assertEquals(s.colX(4), cells.get(0)[0]);
         assertEquals(s.colZ(4), cells.get(0)[2]);
         assertNotNull(cells.get(1));

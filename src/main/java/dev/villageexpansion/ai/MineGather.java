@@ -10,7 +10,9 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import dev.villageexpansion.world.Project;
 import net.minecraft.block.Block;
+import net.minecraft.block.BlockState;
 import net.minecraft.util.math.BlockPos;
 
 /**
@@ -37,6 +39,9 @@ final class MineGather {
     private ResourceFinder finder;
     private MineSession ore;
     private MineWork work;
+    private final List<BlockPos> vein = new ArrayList<>();
+    private BlockPos lastOre;
+    private int opened;
     private int retrofitSeg = -1;
     private int sinceScan;
     private long waitSince;
@@ -125,6 +130,13 @@ final class MineGather {
             return fail("ferramenta insuficiente: picareta para entrar na mina");
         }
         level = MineSite.levelFor(c.world, c.data, m, wantY);
+        BlockPos remembered = vil.veins.get(item);
+        if (remembered != null && !blocks.contains(c.world.getBlockState(remembered).getBlock())) {
+            vil.veins.remove(item); // o veio acabou (outro construtor, ou outra coisa)
+            c.data.markDirty();
+            remembered = null;
+        }
+        veinTarget = remembered;
         BlockPos here = c.v.getBlockPos();
         int[] loc = MineRoute.locate(m, here, 5);
         boolean inside = loc != null && here.getY() < m.entrance.getY() - 1;
@@ -142,8 +154,17 @@ final class MineGather {
         return Result.RUNNING;
     }
 
-    /** Destino da entrada: o patamar do nível desejado (se já escavado) ou o ponto mais avançado da mina. */
+    private BlockPos veinTarget;
+
+    /** Destino da entrada: o veio guardado, o patamar do nível desejado, ou o ponto mais avançado da mina. */
     private int[] hubTarget() {
+        if (veinTarget != null) {
+            int[] near = MineRoute.locate(m, veinTarget, 16);
+            if (near != null) {
+                return near;
+            }
+            veinTarget = null;
+        }
         if (m.done(level.hubSeg) >= 2) {
             return new int[]{level.hubSeg, 1};
         }
@@ -237,17 +258,72 @@ final class MineGather {
         if (r == MineSession.Result.RUNNING) {
             return Result.RUNNING;
         }
-        leases.release(Long.toString(ore.target.asLong()), c.rec.id);
+        BlockPos target = ore.target;
+        leases.release(Long.toString(target.asLong()), c.rec.id);
         if (r == MineSession.Result.FAILED) {
             if (ore.needsTool) {
                 needsTool = true;
                 return fail(ore.failReason);
             }
-            rejected.add(ore.target.asLong());
+            rejected.add(target.asLong());
+        } else {
+            lastOre = target;
+            queueVein(target);
         }
         ore = null;
+        // o veio continua: mina o resto antes de sair procurando outro
+        while (!vein.isEmpty()) {
+            BlockPos p = vein.remove(0);
+            if (rejected.contains(p.asLong())) {
+                continue;
+            }
+            BlockState st = c.world.getBlockState(p);
+            if (!blocks.contains(st.getBlock())) {
+                continue;
+            }
+            leases.tryAcquire(Long.toString(p.asLong()), c.rec.id, now, 600);
+            ore = new MineSession(c, p, st.getBlock(), true);
+            return Result.RUNNING;
+        }
         startSearch();
         return Result.RUNNING;
+    }
+
+    /** Blocos do mesmo minério grudados neste (o resto do veio). */
+    private void queueVein(BlockPos around) {
+        for (int dx = -2; dx <= 2; dx++) {
+            for (int dy = -2; dy <= 2; dy++) {
+                for (int dz = -2; dz <= 2; dz++) {
+                    BlockPos n = around.add(dx, dy, dz);
+                    if (rejected.contains(n.asLong()) || vein.contains(n)) {
+                        continue;
+                    }
+                    if (blocks.contains(c.world.getBlockState(n).getBlock())) {
+                        vein.add(n.toImmutable());
+                    }
+                }
+            }
+        }
+    }
+
+    /** Sobrou veio quando ele foi embora? Fica guardado para a próxima vez que a vila precisar. */
+    void finish() {
+        BlockPos spot = null;
+        if (!vein.isEmpty()) {
+            spot = vein.get(0);
+        } else if (lastOre != null) {
+            queueVein(lastOre);
+            spot = vein.isEmpty() ? null : vein.get(0);
+        }
+        VillageRecord vil = c.villageNow();
+        if (spot != null) {
+            vil.veins.put(item, spot);
+            ModConfig.LOG.info("Veio de {} não terminou em {}: guardado para depois", item, spot);
+        } else {
+            vil.veins.remove(item);
+        }
+        c.data.markDirty();
+        abort();
     }
 
     // ------------------------------------------------------------------ revisita para tochas e suportes
@@ -287,11 +363,24 @@ final class MineGather {
 
     private Result route(LeaseManager<String> leases, long now) {
         c.setState(BuilderState.DIGGING_MINE);
-        int unit = MineSite.pickUnit(c.world, c.data, m, wantY, c.rec.id, now, leases, true);
+        // a casa vem primeiro: a mina só ganha corredor novo se houver obra pendente precisando de material,
+        // e no máximo alguns por viagem — o resto fica para quando a vila precisar de novo
+        boolean pendingHouse = c.project != null && c.project.status != Project.Status.COMPLETED;
+        boolean allowNew = pendingHouse && opened < ModConfig.mineCorridorsPerTrip;
+        int before = m.segs.size();
+        int unit = MineSite.pickUnit(c.world, c.data, m, wantY, c.rec.id, now, leases, allowNew);
+        if (m.segs.size() > before) {
+            opened++;
+        }
         if (unit == -2) {
             return fail("mina esgotada: sem mais corredores possíveis");
         }
         if (unit == -1) {
+            if (!allowNew) {
+                transientFail = true;
+                return fail(pendingHouse ? "a mina já foi estendida o bastante nesta ida"
+                        : "sem obra pendente: a mina fica para quando precisar");
+            }
             if (waitSince == 0) {
                 waitSince = now;
             }
@@ -360,6 +449,14 @@ final class MineGather {
             work.cleanup();
             work = null;
             return fail(why);
+        }
+        if (work.rerouted) {
+            // a escada virou por causa de água: este trecho acabou, pega o próximo (o patamar da curva)
+            leases.release(MineSite.segKey(m, work.segIdx), c.rec.id);
+            work = null;
+            sinceScan = 0;
+            s = S.ROUTE;
+            return Result.RUNNING;
         }
         // coluna concluída
         sinceScan++;

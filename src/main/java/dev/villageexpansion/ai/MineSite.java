@@ -201,15 +201,16 @@ final class MineSite {
         int spine = MinePlan.spineOf(k);
         int parent;
         int attach;
-        if (spine >= 0) {
+        if (spine >= 0 && spine < l.corridors.size() && !m.segs.get(l.corridors.get(spine)).dead) {
             parent = l.corridors.get(spine);
             attach = MinePlan.branchColumn(k);
-        } else if (k < MinePlan.PER_ROUND) {
-            parent = l.hubSeg;
-            attach = 1;
-        } else {
+        } else if (k >= MinePlan.PER_ROUND && k - MinePlan.PER_ROUND < l.corridors.size()
+                && !m.segs.get(l.corridors.get(k - MinePlan.PER_ROUND)).dead) {
             parent = l.corridors.get(k - MinePlan.PER_ROUND);
             attach = MinePlan.CORRIDOR_LEN - 1;
+        } else {
+            parent = l.hubSeg;
+            attach = 1;
         }
         int idx = m.addSeg(s, parent, attach, m.levels.indexOf(l));
         l.corridors.add(idx);
@@ -219,7 +220,7 @@ final class MineSite {
 
     static boolean ready(MineRecord m, int i) {
         MineRecord.SegData d = m.segs.get(i);
-        if (d.done >= d.len) {
+        if (d.dead || d.done >= d.len) {
             return false;
         }
         return d.parent < 0 || m.done(d.parent) > d.attach;
@@ -272,7 +273,7 @@ final class MineSite {
         }
         // 3) tudo que está pronto já tem dono: se não há trecho esperando, abre um novo corredor no nível desejado
         for (int i = 0; i < m.segs.size(); i++) {
-            if (m.done(i) == 0 && !ready(m, i)) {
+            if (!m.segs.get(i).dead && m.done(i) == 0 && !ready(m, i)) {
                 return -1; // já existe um trecho esperando a sua vez
             }
         }
@@ -291,11 +292,105 @@ final class MineSite {
             return false;
         }
         for (int i : l.corridors) {
-            if (m.done(i) < m.segs.get(i).len) {
+            if (!m.segs.get(i).dead && m.done(i) < m.segs.get(i).len) {
                 return false;
             }
         }
         return true;
+    }
+
+    /** Quantas células das próximas {@code n} colunas estão com fluido. */
+    private static int fluidAhead(ServerWorld w, MinePlan.Seg s, int from, int n) {
+        int fluid = 0;
+        for (int c = from; c < Math.min(s.len(), from + n); c++) {
+            for (int[] cell : MinePlan.cells(s, c)) {
+                BlockPos p = new BlockPos(cell[0], cell[1], cell[2]);
+                if (!w.getChunkManager().isChunkLoaded(p.getX() >> 4, p.getZ() >> 4)) {
+                    continue;
+                }
+                if (!w.getFluidState(p).isEmpty()) {
+                    fluid++;
+                }
+            }
+        }
+        return fluid;
+    }
+
+    /** Água que a curva encontraria se virasse para {@code nd}. */
+    private static int fluidOfTurn(ServerWorld w, int x, int y, int z, int nd, int target) {
+        MinePlan.Ramp t = MinePlan.turn(x, y, z, nd, target, ModConfig.mineRampRun);
+        int fluid = 0;
+        for (int i = 0; i < Math.min(2, t.segs().size()); i++) {
+            fluid += fluidAhead(w, t.segs().get(i), 0, 6);
+        }
+        return fluid;
+    }
+
+    /** Volume de fluido que já conta como mar/rio subterrâneo (e não um filete de parede). */
+    static final int FLOOD = 16;
+
+    /**
+     * Mar ou rio subterrâneo logo à frente da rampa: em vez de tentar vedar tudo, a escada vira — um patamar 3x3
+     * na direção nova e a descida continua por ali. O resto da rampa antiga é descartado.
+     *
+     * @return true se desviou (o trecho atual acaba aqui)
+     */
+    static boolean rerouteIfFlooded(ServerWorld w, BuilderSavedData data, MineRecord m, int segIdx) {
+        MineRecord.SegData d = m.segs.get(segIdx);
+        if (d.dead || d.kind != MinePlan.Kind.RAMP || d.done >= d.len || d.done < 1) {
+            return false;
+        }
+        MinePlan.Seg s = d.seg();
+        if (fluidAhead(w, s, d.done, 6) < FLOOD) {
+            return false; // pouca água: a vedação com pedregulho dá conta
+        }
+        int lc = Math.max(0, d.done - 1);
+        int lx = s.colX(lc);
+        int ly = s.colY(lc);
+        int lz = s.colZ(lc);
+        int level = Math.min(Math.max(0, d.level), m.levels.size() - 1);
+        int target = m.levels.get(level).hubY;
+        int left = MinePlan.left(s.dir());
+        int right = MinePlan.right(s.dir());
+        int fl = fluidOfTurn(w, lx, ly, lz, left, target);
+        int fr = fluidOfTurn(w, lx, ly, lz, right, target);
+        if (Math.min(fl, fr) >= FLOOD) {
+            return false; // água dos dois lados: segue vedando e escavando
+        }
+        int nd = fl <= fr ? left : right;
+        d.len = Math.max(1, d.done);
+        d.done = d.len;
+        markDead(m, segIdx);
+        MinePlan.Ramp t = MinePlan.turn(lx, ly, lz, nd, target, ModConfig.mineRampRun);
+        int hub = m.append(t.segs(), segIdx, d.len - 1, d.level);
+        MineRecord.Level l = m.levels.get(level);
+        l.corridors.removeIf(i -> m.segs.get(i).dead); // o hub mudou: a numeração dos corredores recomeça
+        l.hubSeg = hub;
+        l.hubX = t.hubX();
+        l.hubY = t.hubY();
+        l.hubZ = t.hubZ();
+        l.hubDir = t.hubDir();
+        data.markDirty();
+        ModConfig.LOG.info("Mina {}: água à frente em {},{},{} — a escada vira", m.id, lx, ly, lz);
+        return true;
+    }
+
+    /** Descarta os trechos que vinham depois do ponto de desvio (os que ainda não foram escavados). */
+    private static void markDead(MineRecord m, int from) {
+        for (int i = 0; i < m.segs.size(); i++) {
+            MineRecord.SegData d = m.segs.get(i);
+            if (d.dead || d.done > 0) {
+                continue;
+            }
+            int p = d.parent;
+            for (int guard = 0; p >= 0 && guard < 512; guard++) {
+                if (p == from) {
+                    d.dead = true;
+                    break;
+                }
+                p = m.segs.get(p).parent;
+            }
+        }
     }
 
     private static boolean claim(LeaseManager<String> leases, MineRecord m, int i, UUID me, long now) {

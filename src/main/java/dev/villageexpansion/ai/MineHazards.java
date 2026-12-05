@@ -52,9 +52,21 @@ final class MineHazards {
         return signs;
     }
 
+    private static final String[] PLUGS = {"minecraft:cobblestone", "minecraft:cobbled_deepslate",
+            "minecraft:andesite", "minecraft:diorite", "minecraft:granite", "minecraft:tuff", "minecraft:dirt"};
+
     private static void plug(BuilderController c, BlockPos p) {
-        // usa pedregulho do estoque quando há; se não houver, tampa assim mesmo (a mina não pode alagar)
-        c.consume("minecraft:cobblestone", 1);
+        for (String id : PLUGS) {
+            if (c.available(id) > 0 && c.consume(id, 1)) {
+                net.minecraft.util.Identifier i = net.minecraft.util.Identifier.tryParse(id);
+                if (i != null && net.minecraft.registry.Registries.BLOCK.containsId(i)) {
+                    c.world.setBlockState(p, net.minecraft.registry.Registries.BLOCK.get(i).getDefaultState());
+                    c.progress();
+                    return;
+                }
+            }
+        }
+        // estoque vazio: veda com pedregulho assim mesmo — uma mina alagada afoga o villager
         c.world.setBlockState(p, Blocks.COBBLESTONE.getDefaultState());
         c.progress();
     }

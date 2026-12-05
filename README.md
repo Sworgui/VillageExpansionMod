@@ -75,7 +75,12 @@ Não existe mais "escolher uma direção e andar 60 blocos para tentar de novo",
 - Raio da varredura: `surfaceMaxRadius` (96) para madeira, areia e lã; `surfaceSearchRadius` (30) para recursos de
   caverna — se não há afloramento perto, o caso é de mina, não de caminhada. Limite geral a partir do centro da
   vila: `surfaceMaxDistance` (300).
-- Árvores, minérios e demais blocos dentro da zona da vila são **ignorados** (ovelhas de criadouros valem).
+- A zona da vila protege **o que faz a vila**: árvores e minérios. Areia, cascalho, argila e terra podem vir de
+  perto (um lago de areia ao lado dele não é "da vila"), desde que a `minBuildingGap` (10) de qualquer construção.
+  Antes a zona valia para tudo, e o construtor ignorava a areia a 8 blocos para ir varrer 90 blocos de terreno.
+  Ovelhas de criadouros valem normalmente.
+- Achado um bloco, os **vizinhos do mesmo recurso entram na fila** e o centro da próxima varredura passa a ser ali.
+  Antes ele pegava um bloco e refazia a varredura inteira para pegar o bloco do lado.
 - A varredura olha **em altura** também: a faixa vertical de cada coluna acompanha a superfície daquela coluna
   (até 18 blocos acima), então árvore no alto de colina e afloramento em encosta entram na busca mesmo com o
   construtor num vale.
@@ -94,17 +99,44 @@ A descida é feita **por etapas de 24 blocos** (um novo nível por vez), então 
 vez de cavar 100 blocos antes de aproveitar nada.
 - A **entrada** fica entre `mineMinDistance` (60, sempre além de `villageRadius`+14) e `mineMaxDistance` (110) do
   centro da vila, para não tocar nas casas.
-- Estrutura de mina abandonada: **rampa larga 3x3, diagonal (1:1)**, com patamares e curvas, de **pelo menos 22 blocos**
-  de profundidade; no fundo um patamar-central de onde saem **corredores 3x3** com **suportes de madeira** (cercas +
-  tábuas) a cada 4 blocos, **tochas** nas paredes e **baús** com o loot de `abandoned_mineshaft`.
+- Estrutura de mina abandonada: **rampa de 3 de largura por 4 de altura**, diagonal (1:1), com patamares e curvas,
+  de **pelo menos 22 blocos** de profundidade; no fundo um patamar-central de onde saem **corredores 3x4** com
+  **suportes de madeira** (dois pilares de 3 blocos + viga de tábuas) a cada 4 blocos, **tochas** na altura dos
+  olhos e **baús** com o loot de `abandoned_mineshaft`.
+- **Acabamento em pedregulho**: a cada coluna escavada, os buracos da parede, do piso e do teto são fechados com
+  pedregulho (o que a mina mesmo produz). Isso tapa brechas para cavernas e deixa o túnel com cara de obra feita.
+  Sem pedregulho de sobra, o acabamento fica para a revisita.
+- **Desvio por água**: encontrando um mar ou rio subterrâneo logo à frente (16+ blocos de fluido nas próximas 6
+  colunas), a escada **vira** em vez de tentar vedar tudo: um **patamar 3x3** na direção nova e a descida continua
+  por ali, pelo lado com menos água. O resto da rampa antiga é descartado e o patamar-central passa a ser o novo.
+  Água dos dois lados, ou pouca água, segue na vedação com pedregulho e placa.
 - **Ir e voltar**: a mina é uma árvore de trechos salva no mundo; o construtor entra/sai pela rota (pontos de passagem).
   Se o caminho travar, ele é teletransportado ao próximo ponto (`mineTeleportFallback`).
+- **A casa vem primeiro**: a mina só ganha corredor novo se houver obra pendente precisando de material, e no
+  máximo `mineCorridorsPerTrip` (2) por ida. Alcançado o limite, ele volta para a obra com o que conseguiu e a
+  mina continua na próxima vez que faltar material. Sem obra pendente, a mina é deixada como está — ela fica
+  salva no mundo e é retomada quando a vila precisar.
+- **Veios pela metade ficam guardados**: saindo da mina com minério ainda no lugar (carvão, ferro...), a vila
+  lembra onde ele estava e o construtor vai direto para lá na próxima vez. Ao chegar, ele mina o veio inteiro
+  antes de sair procurando outro.
+- Na fila de obras, casa vem antes de prédio de profissão, que vem antes do sino e dos caminhos.
 - **Todos os construtores usam a mesma mina**; cada um reserva um trecho por vez e, no máximo, abre novos corredores
   (ou um nível mais fundo se o minério preferido estiver abaixo).
 - **Água e lava**: antes de quebrar um bloco no subsolo, fluidos encostados nele são trocados por **pedregulho** e,
   depois, uma **placa sem texto** é colocada no ponto.
 - Suprimentos (tochas, cercas, tábuas) são planejados antes de entrar na mina e nunca tiram da casa em construção;
   se não houver, a mina é escavada sem eles e eles são colocados numa revisita quando houver material.
+
+## Subir, descer e abrir caminho
+- **Pilar de terra** (`pillarEnabled`): para alcançar o alto de uma árvore ou a parte alta de uma obra, o construtor
+  coloca um bloco sob os próprios pés e sobe, como um jogador — e depois desce desfazendo o pilar e **recuperando os
+  blocos**. Usa o que tiver de sobra (terra, terra grossa, pedregulho, pedra), nunca o material reservado da obra.
+  Teletransporte virou último recurso, só quando não há material nenhum.
+- **Sair de buraco**: preso num buraco que ele mesmo cavou, primeiro ele se empilha para fora (o que de quebra tapa
+  o buraco); se não tiver material, abre um degrau na parede e sobe; teletransporte só em último caso.
+- **Abrir caminho** (`pathDigging`): se não consegue chegar a um ponto, ele quebra os blocos naturais que estão na
+  frente (pés, cabeça e o degrau acima) em vez de ficar parado — nunca blocos de obras da vila nem de construções
+  de jogador, e o que cai vai para o estoque.
 
 ## Materiais equivalentes (em vez de blocos faltando)
 Quando o material do template não existe na região, a obra **troca por um equivalente da mesma família** em vez de
@@ -128,8 +160,11 @@ não está por perto nem tem receita. Era isso que faltava no caso do *red sand*
 - Materiais em massa ficam num **estoque persistente** do construtor (não nos 8 slots do villager);
   ferramentas/estações usam mão e inventário do villager. Excedente é largado no chão, nunca apagado.
 - Blocos em altura acima do alcance usam um **teletransporte curto** até o topo da obra (`allowElevatedTeleport`).
-- Furnace/Crafting Table são **virtuais** (tempo simulado) com reserva (lease) para a Furnace. A estação temporária
-  é colocada no **espaço livre mais próximo** com base sólida e seca — se o construtor estiver na água, o espaço
+- Furnace/Crafting Table são **virtuais** (tempo simulado) com reserva (lease) para a Furnace. Cada estação
+  temporária **fica em pé até a obra terminar**, no seu próprio espaço: antes elas eram quebradas e recolocadas a
+  cada receita e as duas disputavam o mesmo lugar. A bancada e a fornalha nunca são colocadas no mesmo espaço (nem
+  colada uma na outra), e são recolhidas — voltando ao estoque — quando a obra acaba ou o construtor se afasta.
+  A estação temporária é colocada no **espaço livre mais próximo** com base sólida e seca — se o construtor estiver na água, o espaço
   escolhido é em terra. Se o espaço for ocupado nesse meio tempo, se não der para chegar nele ou se a colocação
   falhar, ele descarta aquele espaço e procura outro (até 8 tentativas); e se a estação desaparecer durante o
   trabalho, ele arruma outra em vez de travar.

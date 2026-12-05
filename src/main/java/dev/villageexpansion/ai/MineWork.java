@@ -48,6 +48,8 @@ final class MineWork {
     private long lastTick;
     private int animStage = -1;
     private BlockPos animPos;
+    private int probedCol = -1;
+    boolean rerouted;
     private long standSince;
     private int standFails;
     String failReason = "";
@@ -114,6 +116,15 @@ final class MineWork {
         ServerWorld w = c.world;
         if (col >= seg.len()) {
             return Status.COLUMN_DONE;
+        }
+        if (col != probedCol) {
+            probedCol = col;
+            if (MineSite.rerouteIfFlooded(w, c.data, mine, segIdx)) {
+                // mar/rio adiante: este trecho termina aqui e a escada segue noutra direção
+                rerouted = true;
+                cleanup();
+                return Status.COLUMN_DONE;
+            }
         }
         c.setState(BuilderState.DIGGING_MINE);
         BlockPos stand = standPos();
@@ -287,7 +298,7 @@ final class MineWork {
             c.consume("minecraft:cobblestone", 1);
             w.setBlockState(floor, Blocks.COBBLESTONE.getDefaultState());
         }
-        boolean allFeatures = placeFeatures(col);
+        boolean allFeatures = finishShell(col) & placeFeatures(col);
         MineRecord.SegData d = mine.segs.get(segIdx);
         d.done = col + 1;
         if (allFeatures && d.fdone == col) {
@@ -298,6 +309,50 @@ final class MineWork {
         c.progress();
         loadColumn();
         return Status.COLUMN_DONE;
+    }
+
+    /**
+     * Acabamento: fecha com pedregulho os buracos da parede, do piso e do teto da coluna (inclusive onde aparece
+     * água ou lava). É o que dá à mina o aspecto de obra feita, em vez de um túnel cheio de brechas para cavernas.
+     */
+    boolean finishShell(int column) {
+        ServerWorld w = c.world;
+        boolean all = true;
+        for (int[] cell : MinePlan.shell(seg, column)) {
+            BlockPos p = new BlockPos(cell[0], cell[1], cell[2]);
+            if (!w.getChunkManager().isChunkLoaded(p.getX() >> 4, p.getZ() >> 4)) {
+                continue;
+            }
+            BlockState st = w.getBlockState(p);
+            boolean hole = st.isAir() || st.isReplaceable() || !st.getFluidState().isEmpty()
+                    || st.getCollisionShape(w, p).isEmpty();
+            if (!hole) {
+                continue;
+            }
+            String id = finishMaterial();
+            if (id == null) {
+                all = false;
+                break;
+            }
+            Identifier i = Identifier.tryParse(id);
+            if (i == null || !Registries.BLOCK.containsId(i) || !c.consume(id, 1)) {
+                all = false;
+                break;
+            }
+            w.setBlockState(p, Registries.BLOCK.get(i).getDefaultState(), Block.NOTIFY_ALL);
+        }
+        c.progress();
+        return all;
+    }
+
+    /** Pedregulho para o acabamento (ou deepslate, se for o que tem), sem tocar no material da obra. */
+    private String finishMaterial() {
+        for (String id : new String[]{"minecraft:cobblestone", "minecraft:cobbled_deepslate"}) {
+            if (spare(c, id) > 0) {
+                return id;
+            }
+        }
+        return null;
     }
 
     /** Coloca suportes, tochas e baús da coluna; devolve false se faltou material (fica para uma revisita). */
@@ -433,7 +488,7 @@ final class MineWork {
         MineWork w = new MineWork(c, m, segIdx);
         boolean any = false;
         while (d.fdone < d.done) {
-            if (!w.placeFeatures(d.fdone)) {
+            if (!(w.finishShell(d.fdone) & w.placeFeatures(d.fdone))) {
                 break;
             }
             d.fdone++;

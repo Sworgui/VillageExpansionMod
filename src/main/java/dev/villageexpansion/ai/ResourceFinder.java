@@ -95,9 +95,9 @@ final class ResourceFinder {
                     continue;
                 }
                 tries++;
-                // perto: exige rota; longe: basta um apoio válido (o villager caminha até lá por etapas)
-                boolean near = c.getSquaredDistance(v.getBlockPos()) <= 24 * 24;
-                BlockPos stand = Stand.find(w, v, c, ModConfig.mineReach, false, near, Set.of(), 3);
+                // basta um apoio válido: quem leva o villager até lá é o Walker (etapas, desvio e escavação).
+                // Exigir rota aqui descartava recurso do outro lado de um laguinho.
+                BlockPos stand = Stand.find(w, v, c, ModConfig.mineReach, false, false, Set.of(), 3);
                 if (stand != null) {
                     return new Found(c, stand);
                 }

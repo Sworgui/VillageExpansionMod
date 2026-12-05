@@ -72,28 +72,41 @@ final class PathBuild {
 
     private static PathGrid.Terrain terrain(ServerWorld w, List<Project> projects, BlockPos from, BlockPos to) {
         int limit = 200;
+        java.util.Map<Long, Integer> cache = new java.util.HashMap<>();
         return (x, z) -> {
-            if (Math.abs(x - from.getX()) > limit || Math.abs(z - from.getZ()) > limit) {
-                return Integer.MIN_VALUE;
+            long key = (((long) x) << 32) ^ (z & 0xffffffffL);
+            Integer hit = cache.get(key);
+            if (hit != null) {
+                return hit;
             }
-            if (!w.getChunkManager().isChunkLoaded(x >> 4, z >> 4)) {
-                return Integer.MIN_VALUE;
-            }
-            boolean endpoint = (x == from.getX() && z == from.getZ()) || (x == to.getX() && z == to.getZ());
-            if (!endpoint && insideProject(projects, x, z)) {
-                return Integer.MIN_VALUE;
-            }
-            int y = w.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, x, z) - 1;
-            BlockPos g = new BlockPos(x, y, z);
-            BlockState s = w.getBlockState(g);
-            if (!s.getFluidState().isEmpty() || !w.getFluidState(g.up()).isEmpty()) {
-                return Integer.MIN_VALUE; // o jogo troca caminho sobre água por tábuas; aqui a rota desvia
-            }
-            if (!s.isSideSolidFullSquare(w, g, Direction.UP)) {
-                return Integer.MIN_VALUE;
-            }
+            int y = height(w, projects, from, to, x, z, limit);
+            cache.put(key, y);
             return y;
         };
+    }
+
+    private static int height(ServerWorld w, List<Project> projects, BlockPos from, BlockPos to,
+                              int x, int z, int limit) {
+        if (Math.abs(x - from.getX()) > limit || Math.abs(z - from.getZ()) > limit) {
+            return Integer.MIN_VALUE;
+        }
+        if (!w.getChunkManager().isChunkLoaded(x >> 4, z >> 4)) {
+            return Integer.MIN_VALUE;
+        }
+        boolean endpoint = (x == from.getX() && z == from.getZ()) || (x == to.getX() && z == to.getZ());
+        if (!endpoint && insideProject(projects, x, z)) {
+            return Integer.MIN_VALUE;
+        }
+        int y = w.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, x, z) - 1;
+        BlockPos g = new BlockPos(x, y, z);
+        BlockState s = w.getBlockState(g);
+        if (!s.getFluidState().isEmpty() || !w.getFluidState(g.up()).isEmpty()) {
+            return Integer.MIN_VALUE; // o jogo troca caminho sobre água por tábuas; aqui a rota desvia
+        }
+        if (!s.isSideSolidFullSquare(w, g, Direction.UP)) {
+            return Integer.MIN_VALUE;
+        }
+        return y;
     }
 
     /** Célula livre em frente à porta da casa (ou a borda da obra, se não houver porta). */
@@ -159,7 +172,7 @@ final class PathBuild {
         }
         List<Project> projects = data.projectsOf(vil.id);
         List<int[]> route = PathGrid.route(terrain(w, projects, from, to), from.getX(), from.getZ(),
-                to.getX(), to.getZ(), 30000, 1);
+                to.getX(), to.getZ(), 12000, 1);
         if (route.isEmpty()) {
             return null;
         }

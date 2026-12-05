@@ -19,6 +19,8 @@ public final class BuilderRecord {
     public final Map<String, Integer> stock = new LinkedHashMap<>();
     public BlockPos tempStation;
     public String tempStationBlock = "";
+    /** Estações temporárias em pé (bloco -> posição): a bancada e a fornalha convivem, cada uma no seu lugar. */
+    public final java.util.Map<String, BlockPos> tempStations = new java.util.LinkedHashMap<>();
     public String lastError = "";
     /** Plano em execução (diagnóstico/auditoria). Ao carregar, o plano é sempre recalculado do estado real. */
     public final List<String> planDump = new ArrayList<>();
@@ -55,6 +57,9 @@ public final class BuilderRecord {
             n.putLong("tempStation", tempStation.asLong());
             n.putString("tempStationBlock", tempStationBlock);
         }
+        NbtCompound ts = new NbtCompound();
+        tempStations.forEach((k, pos) -> ts.putLong(k, pos.asLong()));
+        n.put("tempStations", ts);
         n.putString("lastError", lastError);
         NbtList plan = new NbtList();
         for (String line : planDump) {
@@ -79,6 +84,13 @@ public final class BuilderRecord {
         if (n.contains("tempStation")) {
             r.tempStation = BlockPos.fromLong(n.getLong("tempStation"));
             r.tempStationBlock = n.getString("tempStationBlock");
+            if (!r.tempStationBlock.isEmpty()) {
+                r.tempStations.put(r.tempStationBlock, r.tempStation); // mundos salvos antes das duas estações
+            }
+        }
+        NbtCompound ts = n.getCompound("tempStations");
+        for (String k : ts.getKeys()) {
+            r.tempStations.put(k, BlockPos.fromLong(ts.getLong(k)));
         }
         r.lastError = n.getString("lastError");
         NbtList plan = n.getList("plan", NbtElement.STRING_TYPE);

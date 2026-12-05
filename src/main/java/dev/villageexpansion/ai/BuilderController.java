@@ -111,6 +111,7 @@ public final class BuilderController {
     private String lackItem;
     private int unavailable;
     private boolean elevated;
+    private Pillar sitePillar;
     private final Map<String, Long> infeasibleUntil = new HashMap<>();
     private final Map<String, Integer> infeasibleCount = new HashMap<>();
     private int gateUnavail;
@@ -293,7 +294,7 @@ public final class BuilderController {
             releaseProject();
             recoveries = 0;
         }
-        unstick();
+        unstick(now);
         setState(BuilderState.RECOVERING);
         recoverUntil = now + 40;
         nextDecision = now + 40;
@@ -316,7 +317,7 @@ public final class BuilderController {
     // ------------------------------------------------------------------ decisão
 
     private void decide(long now) {
-        if (recoverTempStation()) {
+        if (tidyTempStations(project == null && tasks.isEmpty() && rec.projectId == null)) {
             nextDecision = now + 5;
             return;
         }
@@ -433,7 +434,9 @@ public final class BuilderController {
             }
             rec.projectId = null;
         }
+        // casa pendente vem antes de caminho e sino; entre as do mesmo tipo, a mais perto
         Project best = null;
+        int bestRank = Integer.MAX_VALUE;
         double bd = Double.MAX_VALUE;
         for (Project p : data.projectsOf(vil.id)) {
             if (!p.active() || now < p.cooldownUntil) {
@@ -442,8 +445,15 @@ public final class BuilderController {
             if (p.builder != null && !p.builder.equals(rec.id) && now <= p.leaseUntil) {
                 continue;
             }
+            int rank = switch (p.kind) {
+                case HOUSE -> 0;
+                case JOB -> 1;
+                case BELL -> 2;
+                default -> 3;
+            };
             double d = p.origin.getSquaredDistance(v.getBlockPos());
-            if (d < bd) {
+            if (rank < bestRank || rank == bestRank && d < bd) {
+                bestRank = rank;
                 bd = d;
                 best = p;
             }
@@ -669,6 +679,11 @@ public final class BuilderController {
     }
 
     private void leaveSite(Project p) {
+        tidyTempStations(true);
+        if (sitePillar != null) {
+            sitePillar.dismantleNow();
+            sitePillar = null;
+        }
         if (elevated || v.getY() > p.origin.getY() + 3) {
             int x = p.origin.getX() - 2;
             int z = p.origin.getZ() - 2;
@@ -1191,25 +1206,42 @@ public final class BuilderController {
         }
     }
 
-    private boolean recoverTempStation() {
-        if (rec.tempStation == null) {
+    /**
+     * Recolhe as estações temporárias (bancada e fornalha) que não servem mais: longe demais ou sem obra em
+     * andamento. Enquanto a obra dura elas ficam em pé, cada uma no seu lugar — antes eram quebradas e recolocadas
+     * a cada receita, e as duas disputavam o mesmo espaço.
+     */
+    private boolean tidyTempStations(boolean all) {
+        if (rec.tempStations.isEmpty()) {
             return false;
         }
-        BlockPos p = rec.tempStation;
-        if (!world.getChunkManager().isChunkLoaded(p.getX() >> 4, p.getZ() >> 4)) {
-            return false;
-        }
-        Identifier id = Identifier.tryParse(rec.tempStationBlock);
-        if (id != null && Registries.BLOCK.containsId(id)) {
-            Block b = Registries.BLOCK.get(id);
-            if (world.getBlockState(p).isOf(b)) {
-                world.breakBlock(p, false, v);
-                addStock(Registries.ITEM.getId(b.asItem()).toString(), 1);
+        boolean did = false;
+        for (Map.Entry<String, BlockPos> e : new ArrayList<>(rec.tempStations.entrySet())) {
+            BlockPos p = e.getValue();
+            if (!all && p.isWithinDistance(v.getPos(), 40)) {
+                continue;
             }
+            if (!world.getChunkManager().isChunkLoaded(p.getX() >> 4, p.getZ() >> 4)) {
+                continue;
+            }
+            Identifier id = Identifier.tryParse(e.getKey());
+            if (id != null && Registries.BLOCK.containsId(id)) {
+                Block b = Registries.BLOCK.get(id);
+                if (world.getBlockState(p).isOf(b)) {
+                    world.breakBlock(p, false, v);
+                    addStock(Registries.ITEM.getId(b.asItem()).toString(), 1);
+                }
+            }
+            rec.tempStations.remove(e.getKey());
+            BuilderManager.leases(world).release(Long.toString(p.asLong()), rec.id);
+            did = true;
         }
         rec.tempStation = null;
-        data.markDirty();
-        return true;
+        rec.tempStationBlock = "";
+        if (did) {
+            data.markDirty();
+        }
+        return did;
     }
 
     // ------------------------------------------------------------------ mina e deslocamentos longos
@@ -1378,19 +1410,59 @@ public final class BuilderController {
                 ModConfig.surfaceMaxDistance - 2 * ModConfig.surfaceSearchRadius));
     }
 
+    /**
+     * A zona da vila só protege o que faz a vila: árvores e minérios. Areia, cascalho, argila e terra podem ser
+     * tirados de perto (um lago de areia ao lado dele não é "da vila"), desde que longe das construções — por isso
+     * a regra abaixo. Sem isso o construtor ignorava a areia a 8 blocos e ia varrer 90 blocos de terreno.
+     */
+    boolean zoneProtects(String item) {
+        if (Sources.minable(item)) {
+            return true;
+        }
+        for (Block b : Sources.blocks(item)) {
+            String path = Registries.BLOCK.getId(b).getPath();
+            if (path.endsWith("_log") || path.endsWith("_wood") || path.endsWith("_leaves")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** A coluna está colada numa construção da vila (casa, sino, mina, cascalheira)? */
+    boolean nearBuilding(VillageRecord vil, int x, int z, int gap) {
+        for (Project p : data.projectsOf(vil.id)) {
+            if (p.kind == Project.Kind.PATH || p.status == Project.Status.ABANDONED) {
+                continue;
+            }
+            if (x >= p.origin.getX() - gap && x <= p.origin.getX() + p.sizeX + gap
+                    && z >= p.origin.getZ() - gap && z <= p.origin.getZ() + p.sizeZ + gap) {
+                return true;
+            }
+        }
+        MineRecord m = data.mineOf(vil.id);
+        if (m != null && Math.abs(m.entrance.getX() - x) <= gap && Math.abs(m.entrance.getZ() - z) <= gap) {
+            return true;
+        }
+        if (vil.pit != null) {
+            BlockPos c = TerrainPit.centre(vil);
+            return Math.abs(c.getX() - x) <= gap && Math.abs(c.getZ() - z) <= gap;
+        }
+        return false;
+    }
+
     /** Último lugar onde a vila obteve esse recurso, se ainda fizer sentido usá-lo como atalho. */
     BlockPos recall(VillageRecord vil, String item) {
         BlockPos p = vil.lastResource.get(item);
         if (p == null) {
             return null;
         }
-        boolean wool = Sources.WOOL.equals(item);
         if (!p.isWithinDistance(vil.center, ModConfig.surfaceMaxDistance)) {
             vil.lastResource.remove(item);
             data.markDirty();
             return null;
         }
-        if (!wool && SearchHops.inZone(vil.center.getX(), vil.center.getZ(), p.getX(), p.getZ(), zoneRadius(vil))) {
+        if (zoneProtects(item)
+                && SearchHops.inZone(vil.center.getX(), vil.center.getZ(), p.getX(), p.getZ(), zoneRadius(vil))) {
             vil.lastResource.remove(item);
             data.markDirty();
             return null;
@@ -1428,25 +1500,47 @@ public final class BuilderController {
         return around != Integer.MIN_VALUE && around - v.getBlockY() > depth && !insideMine();
     }
 
-    /** Tira o construtor de um buraco em que ele mesmo se enfiou. */
-    private void unstick() {
-        if (!buried(3)) {
+    private Pillar escapePillar;
+
+    /**
+     * Tira o construtor de um buraco em que ele mesmo se enfiou: primeiro empilhando blocos sob os pés (que de
+     * quebra tapam o buraco), depois abrindo um degrau na parede; teletransporte só como último recurso.
+     */
+    private void unstick(long now) {
+        if (!buried(2)) {
+            escapePillar = null;
             return;
         }
         BlockPos g = groundPoint(v.getBlockX(), v.getBlockZ());
-        if (g == null) {
-            for (int r = 2; r <= 6 && g == null; r += 2) {
-                g = groundPoint(v.getBlockX() + r, v.getBlockZ());
-                if (g == null) {
-                    g = groundPoint(v.getBlockX(), v.getBlockZ() + r);
-                }
+        for (int r = 2; r <= 6 && g == null; r += 2) {
+            g = groundPoint(v.getBlockX() + r, v.getBlockZ());
+            if (g == null) {
+                g = groundPoint(v.getBlockX(), v.getBlockZ() + r);
             }
+        }
+        int targetY = g != null ? g.getY() : v.getBlockY() + 4;
+        if (Pillar.enabled()) {
+            if (escapePillar == null) {
+                escapePillar = new Pillar(this);
+            }
+            Pillar.Status st = escapePillar.raiseTo(targetY, now);
+            if (st != Pillar.Status.FAILED) {
+                if (st == Pillar.Status.ARRIVED) {
+                    escapePillar = null;
+                }
+                progress();
+                return;
+            }
+        }
+        if (PathClear.stairUp(this)) {
+            progress();
+            return;
         }
         if (g != null && ModConfig.allowElevatedTeleport) {
             nav.clear();
             v.getNavigation().stop();
             v.requestTeleport(g.getX() + 0.5, g.getY(), g.getZ() + 0.5);
-            ModConfig.LOG.info("[{}] estava preso num buraco; subiu para {}",
+            ModConfig.LOG.info("[{}] estava preso num buraco; saiu para {}",
                     v.getUuid().toString().substring(0, 8), g);
             progress();
         }
@@ -1821,6 +1915,10 @@ public final class BuilderController {
         BlockPos treeBase;
         String treeWood;
         int climbs;
+        Pillar pillar;
+        BlockPos climbTarget;
+        BlockPos climbFoot;
+        long climbSince;
         // cascalheira
         boolean pitOff;
         BlockPos pitSite;
@@ -1851,6 +1949,10 @@ public final class BuilderController {
         void abort() {
             memWalk = null;
             targetWalk = null;
+            if (pillar != null) {
+                pillar.dismantleNow();
+                pillar = null;
+            }
             releaseMine(mine);
             releaseMine(pitMine);
             releasePit();
@@ -1876,8 +1978,13 @@ public final class BuilderController {
         @Override
         Result tick() {
             long now = world.getTime();
-            boolean cutting = !tree.isEmpty() || mine != null;
+            boolean cutting = mine != null || climbTarget != null || isLog && !tree.isEmpty();
             if (stockCount(item) >= goal && !cutting) {
+                tree.clear();
+                if (mg != null) {
+                    mg.finish(); // guarda o veio que sobrou para a próxima vez
+                    mg = null;
+                }
                 releasePit();
                 if (insideMine()) {
                     pushFront(new ExitMineTask());
@@ -2007,6 +2114,9 @@ public final class BuilderController {
         // ---------------------------------------------------------------- corte / mineração
 
         private Result tickCut(long now) {
+            if (climbTarget != null) {
+                return tickClimb(now);
+            }
             if (mine == null) {
                 while (!tree.isEmpty()) {
                     BlockPos p = tree.remove(0);
@@ -2014,10 +2124,13 @@ public final class BuilderController {
                         continue;
                     }
                     BlockState s = world.getBlockState(p);
-                    if (!s.isIn(BlockTags.LOGS)) {
+                    if (isLog ? !s.isIn(BlockTags.LOGS) : !Sources.blocks(item).contains(s.getBlock())) {
                         continue;
                     }
                     if (!reachableOrClimb(p)) {
+                        if (climbTarget != null) {
+                            return Result.RUNNING; // vai subir de pilar até ele
+                        }
                         rejected.add(p.asLong());
                         continue;
                     }
@@ -2027,7 +2140,9 @@ public final class BuilderController {
                     break;
                 }
                 if (mine == null) {
-                    endTree();
+                    if (isLog) {
+                        endTree();
+                    }
                     return Result.RUNNING;
                 }
             }
@@ -2054,6 +2169,12 @@ public final class BuilderController {
                 if (cutWood != null && treeWood == null) {
                     treeWood = cutWood;
                 }
+                // a próxima varredura começa daqui, e os blocos vizinhos já entram na fila
+                cx = target.getX();
+                cz = target.getZ();
+                if (!isLog && stockCount(item) < goal) {
+                    refillPatch(target);
+                }
                 mine = null;
                 return Result.RUNNING;
             }
@@ -2069,6 +2190,10 @@ public final class BuilderController {
 
         /** Árvore terminada: colhe uma folha (mudas), replanta na base e desce se estiver no alto. */
         private void endTree() {
+            if (pillar != null) {
+                pillar.dismantleNow();
+                pillar = null;
+            }
             if (treeBase != null) {
                 harvestLeafNear(treeBase);
                 replantIfTreeGone(treeBase, treeWood);
@@ -2086,6 +2211,44 @@ public final class BuilderController {
         }
 
         /** Abre espaço para ficar de pé em cima do tronco: tira as folhas do lugar (elas cairiam sozinhas). */
+        /**
+         * Os blocos do mesmo recurso grudados neste (o resto do banco de areia, do cascalho, do afloramento).
+         * Sem isso o construtor pegava um bloco e refazia a varredura inteira para pegar o bloco do lado.
+         */
+        private void refillPatch(BlockPos around) {
+            if (isLog || !tree.isEmpty()) {
+                return;
+            }
+            Set<Block> want = new HashSet<>(Sources.blocks(item));
+            ArrayDeque<BlockPos> queue = new ArrayDeque<>();
+            Set<Long> seen = new HashSet<>();
+            queue.add(around);
+            seen.add(around.asLong());
+            double reach2 = ModConfig.mineReach * ModConfig.mineReach * 4;
+            while (!queue.isEmpty() && tree.size() < 24) {
+                BlockPos p = queue.poll();
+                for (int dx = -1; dx <= 1; dx++) {
+                    for (int dy = -1; dy <= 1; dy++) {
+                        for (int dz = -1; dz <= 1; dz++) {
+                            BlockPos n = p.add(dx, dy, dz);
+                            if (!seen.add(n.asLong()) || rejected.contains(n.asLong())
+                                    || n.getManhattanDistance(around) > 5
+                                    || v.getEyePos().squaredDistanceTo(Vec3d.ofCenter(n)) > reach2) {
+                                continue;
+                            }
+                            BlockState st = world.getBlockState(n);
+                            if (!want.contains(st.getBlock())
+                                    || !Natural.isNatural(world, n, st, data.projects())) {
+                                continue;
+                            }
+                            tree.add(n.toImmutable());
+                            queue.add(n.toImmutable());
+                        }
+                    }
+                }
+            }
+        }
+
         private boolean clearPerch(BlockPos perch) {
             for (BlockPos p : new BlockPos[]{perch, perch.up()}) {
                 BlockState s = world.getBlockState(p);
@@ -2118,19 +2281,78 @@ public final class BuilderController {
             if (st != null && Math.abs(st.getY() - v.getBlockY()) <= 2 && Stand.pathExists(v, st)) {
                 return true; // dá para chegar andando; o MineSession cuida da aproximação
             }
-            if (!ModConfig.allowElevatedTeleport || climbs >= 12) {
+            if (!Pillar.enabled() && !ModConfig.allowElevatedTeleport) {
                 return false;
             }
-            BlockPos perch = p.up();
-            if (Math.abs(perch.getY() - v.getBlockY()) > 20 || !clearPerch(perch)) {
+            climbFoot = Pillar.footFor(BuilderController.this, p);
+            if (climbFoot == null) {
                 return false;
             }
-            climbs++;
+            climbTarget = p.toImmutable(); // o tickClimb levanta o pilar e volta aqui
+            climbSince = 0;
+            return false;
+        }
+
+        /** Sobe com pilar de terra até alcançar o alvo; teletransporte só se não houver material. */
+        private Result tickClimb(long now) {
+            setState(BuilderState.GATHERING_RESOURCE);
+            targetText = "subindo até " + shortId(item);
+            if (pillar == null) {
+                pillar = new Pillar(BuilderController.this);
+            }
+            if (climbFoot != null && pillar.empty() && !v.getBlockPos().isWithinDistance(climbFoot, 1.8)) {
+                if (climbSince == 0) {
+                    climbSince = now;
+                }
+                nav.go(climbFoot, 1.2, now);
+                if (now - climbSince > ModConfig.navTimeoutTicks) {
+                    giveUpClimb();
+                }
+                return Result.RUNNING;
+            }
             nav.clear();
-            v.getNavigation().stop();
-            v.requestTeleport(perch.getX() + 0.5, perch.getY(), perch.getZ() + 0.5);
-            progress();
-            return true;
+            Pillar.Status st = Pillar.enabled() ? pillar.raise(climbTarget, ModConfig.mineReach, now)
+                    : Pillar.Status.FAILED;
+            if (st == Pillar.Status.RUNNING) {
+                return Result.RUNNING;
+            }
+            if (st == Pillar.Status.ARRIVED) {
+                startCut(climbTarget);
+                return Result.RUNNING;
+            }
+            // sem material para o pilar: apoio no próprio tronco, como antes
+            if (isLog && ModConfig.allowElevatedTeleport && climbs < 12) {
+                BlockPos perch = climbTarget.up();
+                if (Math.abs(perch.getY() - v.getBlockY()) <= 20 && clearPerch(perch)) {
+                    climbs++;
+                    nav.clear();
+                    v.getNavigation().stop();
+                    v.requestTeleport(perch.getX() + 0.5, perch.getY(), perch.getZ() + 0.5);
+                    startCut(climbTarget);
+                    return Result.RUNNING;
+                }
+            }
+            giveUpClimb();
+            return Result.RUNNING;
+        }
+
+        private void startCut(BlockPos p) {
+            BlockState s = world.getBlockState(p);
+            if (!s.isAir()) {
+                mine = new MineSession(BuilderController.this, p, s.getBlock(), true);
+            }
+            climbTarget = null;
+            climbFoot = null;
+            climbSince = 0;
+        }
+
+        private void giveUpClimb() {
+            if (climbTarget != null) {
+                rejected.add(climbTarget.asLong());
+            }
+            climbTarget = null;
+            climbFoot = null;
+            climbSince = 0;
         }
 
         // ---------------------------------------------------------------- busca por varredura
@@ -2182,7 +2404,8 @@ public final class BuilderController {
             }
             double vx = vil.center.getX();
             double vz = vil.center.getZ();
-            int zone = zoneRadius(vil);
+            int zone = zoneProtects(item) ? zoneRadius(vil) : 0;
+            int gap = ModConfig.minBuildingGap;
             int maxFromVillage = ModConfig.surfaceMaxDistance;
             if (finder == null) {
                 int oy = world.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, cx, cz);
@@ -2191,6 +2414,7 @@ public final class BuilderController {
                         p -> !BuilderManager.leases(world).isHeldByOther(Long.toString(p.asLong()), rec.id, world.getTime())
                                 && Natural.isNatural(world, p, world.getBlockState(p), data.projects()),
                         (x, z) -> !SearchHops.inZone(vx, vz, x, z, zone)
+                                && !nearBuilding(vil, x, z, gap)
                                 && Math.hypot(x - vx, z - vz) <= maxFromVillage);
                 if (minable()) {
                     finder.outcrop();
@@ -2213,16 +2437,18 @@ public final class BuilderController {
             finder = null;
             lastFound = f.target();
             BlockState s = world.getBlockState(f.target());
+            tree.clear();
             if (isLog && s.isIn(BlockTags.LOGS)) {
                 // a árvore é cortada como unidade: nada de meio tronco para trás
-                tree.clear();
                 tree.addAll(Natural.treeLogs(world, f.target()));
                 treeBase = tree.isEmpty() ? f.target() : tree.get(tree.size() - 1);
                 treeWood = woodOf(s);
                 climbs = 0;
             }
+            cx = f.target().getX();
+            cz = f.target().getZ();
             BuilderManager.leases(world).tryAcquire(Long.toString(f.target().asLong()), rec.id, now, 600);
-            if (v.getBlockPos().getSquaredDistance(f.stand()) > 24 * 24) {
+            if (v.getBlockPos().getSquaredDistance(f.stand()) > 100) {
                 walkTarget = f.target();
                 targetWalk = new Walker(surfacePoints(v.getBlockPos(), f.stand()), false);
                 progress();
@@ -2682,15 +2908,9 @@ public final class BuilderController {
         }
 
         private void cleanup() {
-            if (temp && stationPos != null) {
-                if (world.getBlockState(stationPos).isOf(stationBlock())) {
-                    world.breakBlock(stationPos, false, v);
-                    addStock(Registries.ITEM.getId(stationBlock().asItem()).toString(), 1);
-                }
-                rec.tempStation = null;
-                data.markDirty();
-                temp = false;
-            }
+            // a estação temporária FICA em pé: ela é recolhida quando a obra termina (tidyTempStations).
+            // Quebrar e recolocar a cada receita era o que fazia bancada e fornalha disputarem o mesmo espaço.
+            temp = false;
             if (leaseKey != null) {
                 BuilderManager.leases(world).release(leaseKey, rec.id);
                 leaseKey = null;
@@ -2759,6 +2979,24 @@ public final class BuilderController {
         private Result prepareStation(long now) {
             setState(BuilderState.USING_WORKSTATION);
             if (stationPos == null && spot == null) {
+                // estação temporária própria, ainda em pé?
+                BlockPos own = rec.tempStations.get(Registries.BLOCK.getId(stationBlock()).toString());
+                if (own != null && world.getChunkManager().isChunkLoaded(own.getX() >> 4, own.getZ() >> 4)) {
+                    if (world.getBlockState(own).isOf(stationBlock()) && own.isWithinDistance(v.getPos(), 32)) {
+                        stationPos = own;
+                        temp = true;
+                        if (station() == Station.FURNACE) {
+                            leaseKey = Long.toString(own.asLong());
+                            BuilderManager.leases(world).tryAcquire(leaseKey, rec.id, now, 400);
+                            leaseRenew = now;
+                        }
+                    } else {
+                        rec.tempStations.remove(Registries.BLOCK.getId(stationBlock()).toString());
+                        data.markDirty();
+                    }
+                }
+            }
+            if (stationPos == null && spot == null) {
                 BlockPos found = findStation(stationBlock(), 12);
                 boolean furnace = station() == Station.FURNACE;
                 if (found != null) {
@@ -2775,9 +3013,16 @@ public final class BuilderController {
                     String itemId = Registries.ITEM.getId(stationBlock().asItem()).toString();
                     if (available(itemId) >= 1) {
                         // espaço livre mais próximo com base sólida e seca (se ele estiver na água, em terra)
-                        spot = Stand.placeSpot(world, v, stationBlock(), 5, badSpots);
+                        Set<Long> taken = new HashSet<>(badSpots);
+                        rec.tempStations.values().forEach(bp2 -> {
+                            taken.add(bp2.asLong());
+                            for (Direction d : Direction.Type.HORIZONTAL) {
+                                taken.add(bp2.offset(d).asLong()); // deixa espaço para chegar na outra estação
+                            }
+                        });
+                        spot = Stand.placeSpot(world, v, stationBlock(), 5, taken);
                         if (spot == null) {
-                            spot = Stand.placeSpot(world, v, stationBlock(), 12, badSpots);
+                            spot = Stand.placeSpot(world, v, stationBlock(), 12, taken);
                         }
                         if (spot == null) {
                             lastError = "sem espaço sólido para colocar a estação";
@@ -2845,8 +3090,7 @@ public final class BuilderController {
             }
             v.getLookControl().lookAt(Vec3d.ofCenter(p));
             v.swingHand(Hand.MAIN_HAND);
-            rec.tempStation = p.toImmutable();
-            rec.tempStationBlock = Registries.BLOCK.getId(stationBlock()).toString();
+            rec.tempStations.put(Registries.BLOCK.getId(stationBlock()).toString(), p.toImmutable());
             data.markDirty();
             stationPos = p.toImmutable();
             temp = true;
@@ -3113,15 +3357,32 @@ public final class BuilderController {
 
         private BlockPos findBuildStand(BlockPos pos) {
             BlockPos st = Stand.find(world, v, pos, ModConfig.buildReach, false, true, badStands, 5);
-            if (st == null && ModConfig.allowElevatedTeleport) {
-                BlockPos t = Stand.find(world, v, pos, ModConfig.buildReach, false, false, badStands, 3);
-                if (t != null) {
-                    v.requestTeleport(t.getX() + 0.5, t.getY(), t.getZ() + 0.5);
-                    elevated = true;
-                    return t;
+            if (st != null) {
+                return st;
+            }
+            BlockPos t = Stand.find(world, v, pos, ModConfig.buildReach, false, false, badStands, 3);
+            if (t == null) {
+                return null;
+            }
+            // alto demais para andar até lá: sobe de pilar (e desfaz quando a obra termina)
+            if (Pillar.enabled() && t.getY() > v.getBlockY() + 1) {
+                if (sitePillar == null) {
+                    sitePillar = new Pillar(BuilderController.this);
+                }
+                if (sitePillar.hasMaterial() || !sitePillar.empty()) {
+                    Pillar.Status r = sitePillar.raiseTo(t.getY(), world.getTime());
+                    if (r != Pillar.Status.FAILED) {
+                        elevated = true;
+                        return r == Pillar.Status.ARRIVED ? t : null;
+                    }
                 }
             }
-            return st;
+            if (ModConfig.allowElevatedTeleport) {
+                v.requestTeleport(t.getX() + 0.5, t.getY(), t.getZ() + 0.5);
+                elevated = true;
+                return t;
+            }
+            return null;
         }
     }
 

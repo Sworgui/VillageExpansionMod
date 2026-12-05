@@ -10,7 +10,8 @@ limites de profundidade.
 Ferramentas: hierarquia, famílias incompatíveis, ouro (rápido, nível de madeira), picareta de ferro × Diamond Ore,
 diamante × Obsidian.
 
-Mina: `MinePlanTest` (profundidade mínima da rampa, células andáveis e sem sobreposição em 4 rodadas + nível mais fundo,
+Mina: `MinePlanTest` (altura livre de 4 e largura 3, casca que envolve o túnel sem invadi-lo e encostando nele,
+curva com patamar 3x3 na direção nova, profundidade mínima da rampa, células andáveis e sem sobreposição em 4 rodadas + nível mais fundo,
 todo trecho alcançável a partir de células já abertas, ramais ligados à espinha, suportes/tochas/baús dentro do volume)
 e `SearchHopsTest` (zona da vila, salto de um diâmetro, rejeição de pontos já buscados e longe demais).
 
@@ -20,6 +21,9 @@ Caminhos: `PathGridTest` (rota reta em terreno plano, desvio de obstáculo, recu
 quando cercado, falhas de grama só em trechos retos e planos, nunca nas pontas).
 Cascalheira: `PitPlanTest` (cobre cada célula uma vez, só 2 camadas, células consecutivas vizinhas, primeira camada
 inteira antes da segunda).
+
+Nada disso roda sem o Minecraft: pilar, abertura de caminho, saída de buraco, fila do depósito e estações
+temporárias (`Pillar`, `PathClear`, `GatherTask.refillPatch`, `CraftTask`) só têm verificação de sintaxe.
 
 ## Não coberto por testes automatizados
 A expansão por distância, a limpeza do terreno e a ordem da busca (`SitePlanner.evaluate`, `ClearSiteTask`,

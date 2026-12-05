@@ -30,8 +30,10 @@ public final class MineRecord {
         public int attach;
         /** Nível a que o trecho pertence. */
         public int level;
-        /** Colunas cujos elementos (suportes, tochas, baús) já foram colocados. */
+        /** Colunas cujos elementos (suportes, tochas, baús, acabamento) já foram colocados. */
         public int fdone;
+        /** Trecho descartado (a rampa foi desviada por água): não escavar nem contar. */
+        public boolean dead;
 
         public MinePlan.Seg seg() {
             return new MinePlan.Seg(kind, x, y, z, dir, len);
@@ -50,6 +52,7 @@ public final class MineRecord {
             n.putInt("a", attach);
             n.putInt("lv", level);
             n.putInt("fd", fdone);
+            n.putBoolean("dead", dead);
             return n;
         }
 
@@ -67,6 +70,7 @@ public final class MineRecord {
             s.attach = n.getInt("a");
             s.level = n.getInt("lv");
             s.fdone = n.getInt("fd");
+            s.dead = n.getBoolean("dead");
             return s;
         }
     }

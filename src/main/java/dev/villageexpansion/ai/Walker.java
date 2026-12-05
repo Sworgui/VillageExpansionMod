@@ -17,6 +17,7 @@ final class Walker {
     private int i;
     private long since = -1;
     private int teleports;
+    private int dug;
 
     Walker(List<BlockPos> pts, boolean allowTeleport) {
         this.pts = pts;
@@ -55,6 +56,12 @@ final class Walker {
             return Status.RUNNING;
         }
         if (now - since > ModConfig.navTimeoutTicks) {
+            // primeiro tenta abrir caminho quebrando o que está na frente
+            if (dug < 12 && PathClear.step(c, p, now)) {
+                dug++;
+                since = now - ModConfig.navTimeoutTicks / 2;
+                return Status.RUNNING;
+            }
             if (!tp || teleports >= 6) {
                 return Status.FAILED;
             }

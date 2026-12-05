@@ -11,6 +11,11 @@
 | §6 Estações e leases | `BuilderController.CraftTask`, `core/LeaseManager` |
 | Espaço sólido para a estação (inclusive saindo da água) | `ai/Stand.placeSpot/placeable/standNextTo`, `CraftTask.prepareStation` |
 | Busca em altura (colinas) | `ai/ResourceFinder` (faixa vertical pela superfície da coluna) |
+| Pilar de terra (subir/descer, sair de buraco) | `ai/Pillar`, `BuilderController.unstick/findBuildStand` |
+| Abrir caminho quebrando blocos | `ai/PathClear`, `ai/Walker` |
+| Fila do depósito (vizinhos do mesmo recurso) | `GatherTask.refillPatch` |
+| Zona por tipo de recurso | `BuilderController.zoneProtects/nearBuilding` |
+| Estações temporárias (bancada + fornalha) | `BuilderRecord.tempStations`, `CraftTask.prepareStation`, `tidyTempStations` |
 | Varredura ampla + caminhada até o alvo | `GatherTask.tickSearch/onFound/tickTargetWalk`, `ai/Walker` |
 | Árvore inteira (subindo no tronco) | `ai/Natural.treeLogs`, `GatherTask.tickCut/reachableOrClimb/endTree` |
 | Materiais equivalentes | `core/BlockSwap` (testado), `Project.substitutes`, `BuilderController.effItem/effState/trySubstitute`, `Blueprint.swap` |
@@ -53,6 +58,10 @@
 | Água/lava: pedregulho + placa vazia | `ai/MineHazards` (chamado também por `MineSession` no subsolo) |
 | Rota ir/voltar | `ai/MineRoute` (árvore de trechos), `ai/Walker` (pontos de passagem) |
 | Ciclo de coleta na mina | `ai/MineGather` |
+| Veio guardado / veio inteiro | `VillageRecord.veins`, `MineGather.queueVein/finish` |
+| Casa antes da mina (corredores por ida) | `MineGather.route`, `ModConfig.mineCorridorsPerTrip`, `currentProject` |
+| Desvio da escada por água | `MineSite.rerouteIfFlooded`, `MinePlan.turn`, `MineRecord.SegData.dead` |
+| Acabamento em pedregulho | `MinePlan.shell`, `MineWork.finishShell` |
 | Busca de superfície e saltos | `BuilderController.GatherTask` |
 | Saída da mina | `BuilderController.ExitMineTask`, `insideMine()` |
 

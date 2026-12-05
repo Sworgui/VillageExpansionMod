@@ -18,6 +18,8 @@ public final class VillageRecord {
     public int pitDone;
     /** Último lugar onde cada recurso foi obtido: atalho para a próxima busca (compartilhado na vila). */
     public final Map<String, BlockPos> lastResource = new LinkedHashMap<>();
+    /** Veios do subsolo que ficaram pela metade (item -> lugar): o construtor volta neles quando precisar. */
+    public final Map<String, BlockPos> veins = new LinkedHashMap<>();
 
     public VillageRecord(UUID id, BlockPos center) {
         this.id = id;
@@ -39,6 +41,11 @@ public final class VillageRecord {
             lr.putLong(e.getKey(), e.getValue().asLong());
         }
         n.put("lastRes", lr);
+        NbtCompound vn = new NbtCompound();
+        for (Map.Entry<String, BlockPos> e : veins.entrySet()) {
+            vn.putLong(e.getKey(), e.getValue().asLong());
+        }
+        n.put("veins", vn);
         return n;
     }
 
@@ -53,6 +60,10 @@ public final class VillageRecord {
         NbtCompound lr = n.getCompound("lastRes");
         for (String k : lr.getKeys()) {
             v.lastResource.put(k, BlockPos.fromLong(lr.getLong(k)));
+        }
+        NbtCompound vn = n.getCompound("veins");
+        for (String k : vn.getKeys()) {
+            v.veins.put(k, BlockPos.fromLong(vn.getLong(k)));
         }
         return v;
     }
