@@ -39,8 +39,8 @@ public final class ModConfig {
     public static int villageRadius = 48;
     /** Raio de busca na superfície a partir de onde o construtor está. */
     public static int surfaceSearchRadius = 30;
-    /** Quantas buscas extras (saltos de um diâmetro) antes de desistir ou ir para a mina. */
-    public static int surfaceMaxHops = 8;
+    /** Raio máximo da varredura de superfície (madeira, areia, lã); só examina chunks carregados. */
+    public static int surfaceMaxRadius = 96;
     /** Distância máxima do centro da vila que a busca na superfície pode alcançar. */
     public static int surfaceMaxDistance = 300;
     public static boolean mineEnabled = true;
@@ -85,7 +85,7 @@ public final class ModConfig {
         maxVillageRadius = clamp(num(p, "maxVillageRadius", maxVillageRadius), 24, 160);
         villageRadius = clamp(num(p, "villageRadius", villageRadius), 24, 128);
         surfaceSearchRadius = clamp(num(p, "surfaceSearchRadius", surfaceSearchRadius), 12, 48);
-        surfaceMaxHops = clamp(num(p, "surfaceMaxHops", surfaceMaxHops), 0, 30);
+        surfaceMaxRadius = clamp(num(p, "surfaceMaxRadius", surfaceMaxRadius), 32, 192);
         surfaceMaxDistance = clamp(num(p, "surfaceMaxDistance", surfaceMaxDistance), 60, 1000);
         mineEnabled = bool(p, "mineEnabled", mineEnabled);
         mineMinDistance = clamp(num(p, "mineMinDistance", mineMinDistance), 32, 200);
@@ -118,7 +118,7 @@ public final class ModConfig {
         p.setProperty("maxVillageRadius", String.valueOf(maxVillageRadius));
         p.setProperty("villageRadius", String.valueOf(villageRadius));
         p.setProperty("surfaceSearchRadius", String.valueOf(surfaceSearchRadius));
-        p.setProperty("surfaceMaxHops", String.valueOf(surfaceMaxHops));
+        p.setProperty("surfaceMaxRadius", String.valueOf(surfaceMaxRadius));
         p.setProperty("surfaceMaxDistance", String.valueOf(surfaceMaxDistance));
         p.setProperty("mineEnabled", String.valueOf(mineEnabled));
         p.setProperty("mineMinDistance", String.valueOf(mineMinDistance));

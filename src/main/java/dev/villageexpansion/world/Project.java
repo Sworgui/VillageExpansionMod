@@ -42,6 +42,8 @@ public final class Project {
     public boolean pathDone;
     /** O terreno da obra já foi limpo (árvores e vegetação retiradas, com os recursos aproveitados). */
     public boolean cleared;
+    /** Material trocado por um equivalente (ex.: red_sand -> sand) quando o original não existe na região. */
+    public final java.util.Map<String, String> substitutes = new java.util.LinkedHashMap<>();
     /** Células do caminho (projetos PATH), em ordem; o BitSet done indexa esta lista. */
     public final java.util.List<BlockPos> path = new java.util.ArrayList<>();
     public final BitSet done = new BitSet();
@@ -97,6 +99,9 @@ public final class Project {
         n.putInt("retries", retries);
         n.putBoolean("pathDone", pathDone);
         n.putBoolean("cleared", cleared);
+        NbtCompound subs = new NbtCompound();
+        substitutes.forEach(subs::putString);
+        n.put("subs", subs);
         if (!path.isEmpty()) {
             long[] cells = new long[path.size()];
             for (int i = 0; i < cells.length; i++) {
@@ -139,6 +144,10 @@ public final class Project {
         p.retries = n.getInt("retries");
         p.pathDone = n.getBoolean("pathDone");
         p.cleared = n.getBoolean("cleared");
+        NbtCompound subs = n.getCompound("subs");
+        for (String k : subs.getKeys()) {
+            p.substitutes.put(k, subs.getString(k));
+        }
         for (long c : n.getLongArray("path")) {
             p.path.add(BlockPos.fromLong(c));
         }

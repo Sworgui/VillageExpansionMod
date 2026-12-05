@@ -14,6 +14,8 @@ Mina: `MinePlanTest` (profundidade mínima da rampa, células andáveis e sem so
 todo trecho alcançável a partir de células já abertas, ramais ligados à espinha, suportes/tochas/baús dentro do volume)
 e `SearchHopsTest` (zona da vila, salto de um diâmetro, rejeição de pontos já buscados e longe demais).
 
+Materiais equivalentes: `BlockSwapTest` (famílias nos dois sentidos, variantes como escada/laje/parede seguindo a
+família, cor irrelevante na terracotta, nunca sugerir a si mesmo, madeira fora do escopo, namespace de mod preservado).
 Caminhos: `PathGridTest` (rota reta em terreno plano, desvio de obstáculo, recusa de degrau maior que 1, sem rota
 quando cercado, falhas de grama só em trechos retos e planos, nunca nas pontas).
 Cascalheira: `PitPlanTest` (cobre cada célula uma vez, só 2 camadas, células consecutivas vizinhas, primeira camada

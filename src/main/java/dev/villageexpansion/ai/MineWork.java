@@ -410,7 +410,7 @@ final class MineWork {
     static int spare(BuilderController c, String id) {
         int reserve = 0;
         if (c.project != null && c.bp != null) {
-            reserve = c.bp.remainingNeed(c.project, id);
+            reserve = c.needOf(id);
         }
         return c.available(id) - reserve;
     }

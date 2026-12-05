@@ -2,6 +2,7 @@ package dev.villageexpansion.ai;
 
 import dev.villageexpansion.config.ModConfig;
 import dev.villageexpansion.core.BiomePalette;
+import dev.villageexpansion.core.BlockSwap;
 import dev.villageexpansion.core.BuilderState;
 import dev.villageexpansion.core.GatherInfo;
 import dev.villageexpansion.core.Plan;
@@ -913,7 +914,7 @@ public final class BuilderController {
             if (project.done.get(i) || project.skipped.get(i)) {
                 continue;
             }
-            String it = bp.entries.get(i).item();
+            String it = effItem(i);
             if (it != null) {
                 need.merge(it, 1, Integer::sum);
             }
@@ -926,19 +927,90 @@ public final class BuilderController {
                 continue;
             }
             if (infeasibleCount.getOrDefault(item, 0) >= 3) {
-                skipItem(item);
+                if (!trySubstitute(item, now)) {
+                    skipItem(item);
+                }
             } else if (isInfeasible(item, now)) {
                 gateUnavail++;
             } else if (lack == null) {
+                // material que não existe na região e não tem receita: troca já, sem gastar buscas
+                if (!sourceNearby(item, now) && BuilderManager.INDEX.recipesFor(item).isEmpty()
+                        && trySubstitute(item, now)) {
+                    continue;
+                }
                 lack = item;
             }
         }
         return lack;
     }
 
+    /** Item realmente usado no bloco {@code idx} (depois das trocas de material do projeto). */
+    String effItem(int idx) {
+        String it = bp.entries.get(idx).item();
+        if (it == null || project == null || project.substitutes.isEmpty()) {
+            return it;
+        }
+        return project.substitutes.getOrDefault(it, it);
+    }
+
+    /** Estado realmente colocado no bloco {@code idx} (mesma forma, material trocado). */
+    BlockState effState(int idx) {
+        Blueprint.Entry e = bp.entries.get(idx);
+        String it = e.item();
+        if (it == null || project == null || project.substitutes.isEmpty()) {
+            return e.state();
+        }
+        String alt = project.substitutes.get(it);
+        return alt == null ? e.state() : Blueprint.swap(e.state(), alt);
+    }
+
+    /** Quantos blocos deste item (já considerando trocas) ainda faltam colocar. */
+    int needOf(String item) {
+        if (project == null || bp == null) {
+            return 0;
+        }
+        int n = 0;
+        for (int i = 0; i < bp.size(); i++) {
+            if (!project.done.get(i) && !project.skipped.get(i) && item.equals(effItem(i))) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    /**
+     * Troca o material por um equivalente da mesma família (red_sand -> sand, cobbled_deepslate -> cobblestone,
+     * terracotta colorida -> lisa). É isso, e não ignorar blocos, que mantém a casa inteira quando o material do
+     * template não existe na região.
+     */
+    private boolean trySubstitute(String item, long now) {
+        if (project == null || bp == null || project.substitutes.containsKey(item)) {
+            return false;
+        }
+        for (String alt : BlockSwap.alternatives(item)) {
+            Identifier id = Identifier.tryParse(alt);
+            if (id == null || !Registries.BLOCK.containsId(id) || !Registries.ITEM.containsId(id)) {
+                continue;
+            }
+            if (isInfeasible(alt, now) || infeasibleCount.getOrDefault(alt, 0) >= 3) {
+                continue;
+            }
+            boolean obtainable = available(alt) > 0 || sourceNearby(alt, now) || buildPlan(alt, 1, false, now) != null;
+            if (!obtainable) {
+                continue;
+            }
+            project.substitutes.put(item, alt);
+            data.markDirty();
+            ModConfig.LOG.info("Projeto {}: material {} trocado por {}", project.id, item, alt);
+            lastError = "material trocado: " + shortId(item) + " -> " + shortId(alt);
+            return true;
+        }
+        return false;
+    }
+
     private void skipItem(String item) {
         for (int i = 0; i < bp.size(); i++) {
-            if (!project.done.get(i) && !project.skipped.get(i) && item.equals(bp.entries.get(i).item())) {
+            if (!project.done.get(i) && !project.skipped.get(i) && item.equals(effItem(i))) {
                 project.skipped.set(i);
                 int d = bp.dependentOf(i);
                 if (d >= 0) {
@@ -955,7 +1027,7 @@ public final class BuilderController {
 
     private void planAcquire(String item, long now) {
         lastPlanItem = item;
-        int need = bp.remainingNeed(project, item);
+        int need = needOf(item);
         int batch = Math.max(1, Math.min(64, need - available(item)));
         List<Task> ts = buildPlan(item, batch, false, now);
         if (ts == null) {
@@ -978,7 +1050,7 @@ public final class BuilderController {
             if (project.done.get(i) || project.skipped.get(i)) {
                 continue;
             }
-            String it = bp.entries.get(i).item();
+            String it = effItem(i);
             if (it != null) {
                 need.merge(it, 1, Integer::sum);
             }
@@ -994,7 +1066,8 @@ public final class BuilderController {
     private List<Task> buildPlan(String item, int batch, boolean soft, long now) {
         String wood = project != null ? project.wood : null;
         WorldOracle oracle = new WorldOracle(BuilderManager.INDEX, wood, stationsNearby(now),
-                professionsNearby(now), it -> isInfeasible(it, now) || (soft && Sources.mineFirst(it)),
+                professionsNearby(now),
+                it -> isInfeasible(it, now) || soft && (Sources.mineFirst(it) || Sources.minable(it)),
                 it -> sourceNearby(it, now));
         Map<String, Integer> inv = invView();
         if (soft) {
@@ -1711,38 +1784,44 @@ public final class BuilderController {
     }
 
     /**
-     * Coleta um item do mundo. Na superfície: busca num raio (padrão 30) ao redor de onde o construtor está, ignorando
-     * a zona da vila; se não achar, anda um diâmetro em linha reta e busca de novo. Terra, areia, cascalho e argila
-     * saem da cascalheira da vila (um poço só, em vez de buracos espalhados). Pedra e minérios só são coletados na
-     * superfície em afloramento (parede de morro); sem afloramento, vêm da mina planejada.
+     * Coleta um item do mundo. A busca é por varredura: anéis crescentes a partir do ponto de partida (o último
+     * local conhecido, senão onde ele está), só em chunks carregados, escolhendo o alvo acessível mais próximo —
+     * e então o villager <b>caminha até lá</b> por pontos de passagem. Não há mais "escolher uma direção e andar".
+     *
+     * <p>Madeira é cortada por árvore inteira (de cima para baixo, subindo no tronco quando precisa), terra e areia
+     * saem da cascalheira, e recursos de caverna sem afloramento por perto vêm da mina.
      */
     final class GatherTask extends Task {
         final String item;
         final int count;
         int goal;
+        boolean isLog;
+        /** Suprimento opcional da mina: nunca entra na mina nem sai procurando longe. */
+        boolean surfaceOnly;
+        boolean supplied;
+        boolean mineDecided;
+        boolean needsTool;
         ResourceFinder finder;
         MineSession mine;
         MineGather mg;
         BlockPos lastFound;
-        boolean needsTool;
-        /** Suprimentos opcionais: nunca entram na mina. */
-        boolean surfaceOnly;
-        boolean supplied;
         final Set<Long> rejected = new HashSet<>();
         SheepEntity sheep;
-        // busca na superfície
+        // ponto de partida e deslocamentos
+        boolean centered;
+        boolean fromMemory;
+        boolean rescanned;
         int cx;
         int cz;
-        boolean centered;
-        int hops;
         Walker memWalk;
-        final List<int[]> searched = new ArrayList<>();
-        Walker hopWalk;
-        int[] hopTarget;
-        // cascalheira (terra/areia/cascalho/argila)
-        boolean isLog;
-        boolean finishing;
-        int finishCut;
+        Walker targetWalk;
+        BlockPos walkTarget;
+        // árvore inteira
+        final List<BlockPos> tree = new ArrayList<>();
+        BlockPos treeBase;
+        String treeWood;
+        int climbs;
+        // cascalheira
         boolean pitOff;
         BlockPos pitSite;
         Walker pitWalk;
@@ -1771,12 +1850,10 @@ public final class BuilderController {
         @Override
         void abort() {
             memWalk = null;
+            targetWalk = null;
             releaseMine(mine);
             releaseMine(pitMine);
-            if (pitLease != null) {
-                BuilderManager.leases(world).release(pitLease, rec.id);
-                pitLease = null;
-            }
+            releasePit();
             if (mg != null) {
                 mg.abort();
             }
@@ -1789,13 +1866,19 @@ public final class BuilderController {
             }
         }
 
+        private void releasePit() {
+            if (pitLease != null) {
+                BuilderManager.leases(world).release(pitLease, rec.id);
+                pitLease = null;
+            }
+        }
+
         @Override
         Result tick() {
-            if (stockCount(item) >= goal && !keepFinishingTree(world.getTime())) {
-                if (pitLease != null) {
-                    BuilderManager.leases(world).release(pitLease, rec.id);
-                    pitLease = null;
-                }
+            long now = world.getTime();
+            boolean cutting = !tree.isEmpty() || mine != null;
+            if (stockCount(item) >= goal && !cutting) {
+                releasePit();
                 if (insideMine()) {
                     pushFront(new ExitMineTask());
                     return Result.RUNNING;
@@ -1807,12 +1890,17 @@ public final class BuilderController {
                 lastError = "não é coletável: " + item;
                 return Result.FAILED;
             }
-            long now = world.getTime();
             if (mg != null) {
                 return tickMine(now);
             }
-            if (hopWalk != null) {
-                return tickHop(now);
+            if (memWalk != null) {
+                return tickMemoryWalk(now);
+            }
+            if (targetWalk != null) {
+                return tickTargetWalk(now);
+            }
+            if (cutting) {
+                return tickCut(now);
             }
             if (info.get().kind() == GatherInfo.Kind.SHEEP) {
                 return tickSheep(now);
@@ -1820,7 +1908,7 @@ public final class BuilderController {
             if (!pitOff && !surfaceOnly && TerrainPit.isTerrain(item)) {
                 return tickPit(now);
             }
-            if (Sources.mineFirst(item) && mine == null) {
+            if (!mineDecided && Sources.mineFirst(item)) {
                 if (surfaceOnly || !ModConfig.mineEnabled) {
                     markInfeasible(item, "só existe no subsolo");
                     lastError = "só existe no subsolo: " + shortId(item);
@@ -1828,7 +1916,7 @@ public final class BuilderController {
                 }
                 return startMine(now);
             }
-            return tickSurface(now);
+            return tickSearch(now);
         }
 
         // ---------------------------------------------------------------- mina
@@ -1842,9 +1930,11 @@ public final class BuilderController {
                     return Result.RUNNING;
                 }
             }
+            mineDecided = true;
             releaseMine(mine);
             mine = null;
             finder = null;
+            targetWalk = null;
             mg = new MineGather(BuilderController.this, item, new HashSet<>(Sources.blocks(item)), rejected);
             return Result.RUNNING;
         }
@@ -1866,7 +1956,314 @@ public final class BuilderController {
             return Result.FAILED;
         }
 
+        // ---------------------------------------------------------------- deslocamentos
+
+        private Result tickMemoryWalk(long now) {
+            setState(BuilderState.TRAVELING_TO_RESOURCE);
+            targetText = shortId(item) + " (último local)";
+            Walker.Status st = memWalk.tick(BuilderController.this, now, 2.5);
+            if (st == Walker.Status.RUNNING) {
+                return Result.RUNNING;
+            }
+            memWalk = null;
+            if (st == Walker.Status.FAILED) {
+                // não deu para chegar ao último local: procura de onde está
+                cx = v.getBlockX();
+                cz = v.getBlockZ();
+                fromMemory = false;
+                finder = null;
+            }
+            return Result.RUNNING;
+        }
+
+        private Result tickTargetWalk(long now) {
+            setState(BuilderState.TRAVELING_TO_RESOURCE);
+            targetText = shortId(item);
+            Walker.Status st = targetWalk.tick(BuilderController.this, now, 2.0);
+            if (st == Walker.Status.RUNNING) {
+                return Result.RUNNING;
+            }
+            targetWalk = null;
+            if (st == Walker.Status.FAILED && walkTarget != null) {
+                rejected.add(walkTarget.asLong());
+                tree.clear();
+                treeBase = null;
+                walkTarget = null;
+                finder = null;
+                return Result.RUNNING;
+            }
+            if (walkTarget != null && tree.isEmpty()) {
+                BlockState s = world.getBlockState(walkTarget);
+                if (s.isAir()) {
+                    rejected.add(walkTarget.asLong());
+                } else {
+                    mine = new MineSession(BuilderController.this, walkTarget, s.getBlock(), true);
+                }
+            }
+            walkTarget = null;
+            return Result.RUNNING;
+        }
+
+        // ---------------------------------------------------------------- corte / mineração
+
+        private Result tickCut(long now) {
+            if (mine == null) {
+                while (!tree.isEmpty()) {
+                    BlockPos p = tree.remove(0);
+                    if (rejected.contains(p.asLong())) {
+                        continue;
+                    }
+                    BlockState s = world.getBlockState(p);
+                    if (!s.isIn(BlockTags.LOGS)) {
+                        continue;
+                    }
+                    if (!reachableOrClimb(p)) {
+                        rejected.add(p.asLong());
+                        continue;
+                    }
+                    BuilderManager.leases(world).tryAcquire(Long.toString(p.asLong()), rec.id, now, 600);
+                    mine = new MineSession(BuilderController.this, p, s.getBlock(), true);
+                    lastFound = p;
+                    break;
+                }
+                if (mine == null) {
+                    endTree();
+                    return Result.RUNNING;
+                }
+            }
+            BlockPos target = mine.target;
+            BlockState before = world.getBlockState(target);
+            String cutWood = before.isIn(BlockTags.LOGS) ? woodOf(before) : null;
+            MineSession.Result r = mine.tick();
+            targetText = shortId(item) + (mine.percent() > 0 ? " (" + (int) mine.percent() + "%)" : "")
+                    + (tree.isEmpty() ? "" : " +" + tree.size());
+            if (r == MineSession.Result.RUNNING) {
+                if (!isLog && buried(3)) {
+                    // nunca se enterrar atrás de um recurso de superfície
+                    releaseMine(mine);
+                    mine = null;
+                    rejected.add(target.asLong());
+                    lastError = "parando de cavar para baixo atrás de " + shortId(item);
+                    return minable() && !surfaceOnly && ModConfig.mineEnabled ? startMine(now) : Result.RUNNING;
+                }
+                return Result.RUNNING;
+            }
+            BuilderManager.leases(world).release(Long.toString(target.asLong()), rec.id);
+            if (r == MineSession.Result.DONE) {
+                remember(villageFor(), item, target);
+                if (cutWood != null && treeWood == null) {
+                    treeWood = cutWood;
+                }
+                mine = null;
+                return Result.RUNNING;
+            }
+            if (mine.needsTool) {
+                needsTool = true;
+                lastError = mine.failReason;
+                return Result.FAILED;
+            }
+            rejected.add(target.asLong());
+            mine = null;
+            return Result.RUNNING;
+        }
+
+        /** Árvore terminada: colhe uma folha (mudas), replanta na base e desce se estiver no alto. */
+        private void endTree() {
+            if (treeBase != null) {
+                harvestLeafNear(treeBase);
+                replantIfTreeGone(treeBase, treeWood);
+                // se subiu no tronco para cortar o alto, desce em vez de ficar no ar
+                BlockPos g = groundPoint(v.getBlockX(), v.getBlockZ());
+                if (g != null && v.getBlockY() - g.getY() > 3 && ModConfig.allowElevatedTeleport) {
+                    nav.clear();
+                    v.getNavigation().stop();
+                    v.requestTeleport(g.getX() + 0.5, g.getY(), g.getZ() + 0.5);
+                }
+            }
+            treeBase = null;
+            treeWood = null;
+            climbs = 0;
+        }
+
+        /** Abre espaço para ficar de pé em cima do tronco: tira as folhas do lugar (elas cairiam sozinhas). */
+        private boolean clearPerch(BlockPos perch) {
+            for (BlockPos p : new BlockPos[]{perch, perch.up()}) {
+                BlockState s = world.getBlockState(p);
+                if (s.isIn(BlockTags.LEAVES)) {
+                    for (ItemStack d : Block.getDroppedStacks(s, world, p, world.getBlockEntity(p), v,
+                            v.getMainHandStack())) {
+                        String id = Tools.idOf(d);
+                        if (id.endsWith("_sapling") || id.equals("minecraft:mangrove_propagule")
+                                || id.equals("minecraft:stick") || id.equals("minecraft:apple")) {
+                            receive(id, d.getCount());
+                        }
+                    }
+                    world.breakBlock(p, false, v);
+                }
+            }
+            return Stand.standable(world, perch);
+        }
+
+        /**
+         * O tronco está ao alcance, ou dá para subir nele. Era aqui que a árvore ficava pela metade: do chão o
+         * villager alcança uns 5 blocos de altura, então o resto do tronco ficava de pé. Agora ele se apoia no
+         * próprio tronco (um bloco acima do alvo) e desce cortando.
+         */
+        private boolean reachableOrClimb(BlockPos p) {
+            double reach = ModConfig.mineReach;
+            if (v.getEyePos().squaredDistanceTo(Vec3d.ofCenter(p)) <= reach * reach) {
+                return true;
+            }
+            BlockPos st = Stand.find(world, v, p, reach, false, false, Set.of(), 2);
+            if (st != null && Math.abs(st.getY() - v.getBlockY()) <= 2 && Stand.pathExists(v, st)) {
+                return true; // dá para chegar andando; o MineSession cuida da aproximação
+            }
+            if (!ModConfig.allowElevatedTeleport || climbs >= 12) {
+                return false;
+            }
+            BlockPos perch = p.up();
+            if (Math.abs(perch.getY() - v.getBlockY()) > 20 || !clearPerch(perch)) {
+                return false;
+            }
+            climbs++;
+            nav.clear();
+            v.getNavigation().stop();
+            v.requestTeleport(perch.getX() + 0.5, perch.getY(), perch.getZ() + 0.5);
+            progress();
+            return true;
+        }
+
+        // ---------------------------------------------------------------- busca por varredura
+
+        private boolean minable() {
+            return Sources.minable(item);
+        }
+
+        /**
+         * Até onde varrer. Recurso de caverna: só o raio "por perto" — não achando afloramento aqui, o caso é de
+         * mina, não de caminhada. Madeira, areia e lã: raio amplo (a varredura é barata, só anda depois de achar).
+         */
+        private int scanRadius() {
+            if (surfaceOnly) {
+                return Math.min(ModConfig.surfaceSearchRadius, 24);
+            }
+            if (minable()) {
+                return ModConfig.surfaceSearchRadius;
+            }
+            return ModConfig.surfaceMaxRadius;
+        }
+
+        /** Ponto de partida: o último local onde a vila conseguiu o recurso (indo até lá), senão a posição atual. */
+        private void beginSearch(VillageRecord vil) {
+            centered = true;
+            BlockPos r = surfaceOnly ? null : recall(vil, item);
+            if (r != null) {
+                fromMemory = true;
+                cx = r.getX();
+                cz = r.getZ();
+                BlockPos g = groundPoint(cx, cz);
+                if (g != null && !v.getBlockPos().isWithinDistance(g, 16)) {
+                    memWalk = new Walker(surfacePoints(v.getBlockPos(), g), false);
+                }
+            } else {
+                cx = v.getBlockX();
+                cz = v.getBlockZ();
+            }
+        }
+
+        private Result tickSearch(long now) {
+            VillageRecord vil = villageFor();
+            setState(BuilderState.SEARCHING_RESOURCE);
+            if (!centered) {
+                beginSearch(vil);
+                if (memWalk != null) {
+                    return Result.RUNNING;
+                }
+            }
+            double vx = vil.center.getX();
+            double vz = vil.center.getZ();
+            int zone = zoneRadius(vil);
+            int maxFromVillage = ModConfig.surfaceMaxDistance;
+            if (finder == null) {
+                int oy = world.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, cx, cz);
+                Set<Block> blocks = new HashSet<>(Sources.blocks(item));
+                finder = new ResourceFinder(world, blocks, new BlockPos(cx, oy, cz), scanRadius(), rejected,
+                        p -> !BuilderManager.leases(world).isHeldByOther(Long.toString(p.asLong()), rec.id, world.getTime())
+                                && Natural.isNatural(world, p, world.getBlockState(p), data.projects()),
+                        (x, z) -> !SearchHops.inZone(vx, vz, x, z, zone)
+                                && Math.hypot(x - vx, z - vz) <= maxFromVillage);
+                if (minable()) {
+                    finder.outcrop();
+                }
+            }
+            ResourceFinder.Found f = finder.tick(v, ModConfig.scanColumnsPerTick, 2);
+            if (f != null) {
+                onFound(f, now);
+                return Result.RUNNING;
+            }
+            if (finder.exhausted()) {
+                return nothingHere(vil, now);
+            }
+            targetText = shortId(item) + " (raio " + finder.radius() + ")";
+            progress();
+            return Result.RUNNING;
+        }
+
+        private void onFound(ResourceFinder.Found f, long now) {
+            finder = null;
+            lastFound = f.target();
+            BlockState s = world.getBlockState(f.target());
+            if (isLog && s.isIn(BlockTags.LOGS)) {
+                // a árvore é cortada como unidade: nada de meio tronco para trás
+                tree.clear();
+                tree.addAll(Natural.treeLogs(world, f.target()));
+                treeBase = tree.isEmpty() ? f.target() : tree.get(tree.size() - 1);
+                treeWood = woodOf(s);
+                climbs = 0;
+            }
+            BuilderManager.leases(world).tryAcquire(Long.toString(f.target().asLong()), rec.id, now, 600);
+            if (v.getBlockPos().getSquaredDistance(f.stand()) > 24 * 24) {
+                walkTarget = f.target();
+                targetWalk = new Walker(surfacePoints(v.getBlockPos(), f.stand()), false);
+                progress();
+                return;
+            }
+            if (tree.isEmpty()) {
+                mine = new MineSession(BuilderController.this, f.target(), s.getBlock(), true);
+            }
+            progress();
+        }
+
+        /** A varredura não achou nada: madeira de bioma vizinho, mina, ou desistir com motivo claro. */
+        private Result nothingHere(VillageRecord vil, long now) {
+            finder = null;
+            if (fromMemory && !rescanned) {
+                // o último local secou: varre de onde ele está
+                rescanned = true;
+                fromMemory = false;
+                cx = v.getBlockX();
+                cz = v.getBlockZ();
+                vil.lastResource.remove(item);
+                data.markDirty();
+                return Result.RUNNING;
+            }
+            if (isLog && switchWood(List.of(new int[]{cx, cz}))) {
+                return Result.FAILED; // replaneja com a madeira dos biomas vizinhos
+            }
+            if (minable() && ModConfig.mineEnabled && !surfaceOnly) {
+                return startMine(now);
+            }
+            markInfeasible(item, "nada num raio de " + scanRadius());
+            lastError = "não achei " + shortId(item) + " num raio de " + scanRadius() + " blocos";
+            return Result.FAILED;
+        }
+
         // ---------------------------------------------------------------- cascalheira
+
+        private void giveUpPit() {
+            pitOff = true;
+            releasePit();
+        }
 
         private Result tickPit(long now) {
             VillageRecord vil = villageFor();
@@ -1875,7 +2272,7 @@ public final class BuilderController {
                 pitLease = "pit:" + vil.id;
                 if (!BuilderManager.leases(world).tryAcquire(pitLease, rec.id, now, 1200)) {
                     pitLease = null;
-                    pitOff = true; // outro construtor está no poço: busca normal
+                    pitOff = true; // outro construtor está no poço: varredura normal
                     return Result.RUNNING;
                 }
             }
@@ -1885,9 +2282,8 @@ public final class BuilderController {
                 return Result.RUNNING;
             }
             if (!vil.pit.equals(pitSite)) {
-                // o poço tem esse bloco? (areia não sai de um poço em planície) — testado uma vez por poço
                 if (!TerrainPit.yields(world, vil, blocks)) {
-                    giveUpPit();
+                    giveUpPit(); // o poço não tem esse bloco (areia numa vila de planície)
                     return Result.RUNNING;
                 }
                 pitSite = vil.pit;
@@ -1943,262 +2339,6 @@ public final class BuilderController {
             return Result.RUNNING;
         }
 
-        // ---------------------------------------------------------------- superfície
-
-        private void giveUpPit() {
-            pitOff = true;
-            if (pitLease != null) {
-                BuilderManager.leases(world).release(pitLease, rec.id);
-                pitLease = null;
-            }
-        }
-
-        private boolean minable() {
-            return Sources.minable(item);
-        }
-
-        /**
-         * Já tem a madeira que precisava, mas a árvore começada ainda está de pé: termina de derrubá-la em vez
-         * de deixar um tronco cortado no meio (é também o que permite replantar a muda na base).
-         */
-        private boolean keepFinishingTree(long now) {
-            if (!isLog || finishCut >= 48) {
-                return finishing && mine != null;
-            }
-            if (mine != null) {
-                return finishing;
-            }
-            BlockPos rest = treeRemnant();
-            if (rest == null) {
-                return false;
-            }
-            finishing = true;
-            finishCut++;
-            BuilderManager.leases(world).tryAcquire(Long.toString(rest.asLong()), rec.id, now, 600);
-            mine = new MineSession(BuilderController.this, rest, world.getBlockState(rest).getBlock(), true);
-            lastFound = rest;
-            targetText = "terminando a árvore";
-            return true;
-        }
-
-        /** Tronco que sobrou da árvore que ele estava cortando (até 2 blocos em volta, subindo). */
-        private BlockPos treeRemnant() {
-            if (lastFound == null) {
-                return null;
-            }
-            BlockPos best = null;
-            double bd = Double.MAX_VALUE;
-            for (BlockPos p : BlockPos.iterate(lastFound.add(-2, -5, -2), lastFound.add(2, 14, 2))) {
-                if (rejected.contains(p.asLong())) {
-                    continue;
-                }
-                BlockState s = world.getBlockState(p);
-                if (!s.isIn(BlockTags.LOGS) || !Natural.outsideProjects(p, data.projects())) {
-                    continue;
-                }
-                double d = p.getSquaredDistance(v.getBlockPos());
-                if (d < bd) {
-                    bd = d;
-                    best = p.toImmutable();
-                }
-            }
-            return best;
-        }
-
-        /**
-         * Ponto de partida da busca: o último local onde a vila conseguiu esse recurso (o villager vai até lá e
-         * procura mais por ali). Sem último local, o raio parte de onde ele está.
-         */
-        private void beginSearch(VillageRecord vil) {
-            centered = true;
-            BlockPos r = recall(vil, item);
-            if (r != null) {
-                cx = r.getX();
-                cz = r.getZ();
-                lastFound = r;
-                BlockPos g = groundPoint(r.getX(), r.getZ());
-                if (g != null && !v.getBlockPos().isWithinDistance(g, 16)) {
-                    memWalk = new Walker(surfacePoints(v.getBlockPos(), g), false);
-                }
-            } else {
-                cx = v.getBlockX();
-                cz = v.getBlockZ();
-            }
-            searched.add(new int[]{cx, cz});
-        }
-
-        private Result travelToMemory(long now) {
-            setState(BuilderState.TRAVELING_TO_RESOURCE);
-            targetText = shortId(item) + " (último local)";
-            Walker.Status st = memWalk.tick(BuilderController.this, now, 2.5);
-            if (st == Walker.Status.RUNNING) {
-                return Result.RUNNING;
-            }
-            memWalk = null;
-            if (st == Walker.Status.FAILED) {
-                // não deu para chegar ao último local: procura de onde está
-                cx = v.getBlockX();
-                cz = v.getBlockZ();
-                lastFound = null;
-                finder = null;
-            }
-            return Result.RUNNING;
-        }
-
-        private Result tickSurface(long now) {
-            VillageRecord vil = villageFor();
-            double vx = vil.center.getX();
-            double vz = vil.center.getZ();
-            int radius = ModConfig.surfaceSearchRadius;
-            int zone = zoneRadius(vil);
-            if (mine == null) {
-                setState(BuilderState.SEARCHING_RESOURCE);
-                if (!centered) {
-                    beginSearch(vil);
-                }
-                if (memWalk != null) {
-                    return travelToMemory(now);
-                }
-                if (finder == null) {
-                    int ox = lastFound != null ? lastFound.getX() : cx;
-                    int oz = lastFound != null ? lastFound.getZ() : cz;
-                    if (SearchHops.fullyInside(vx, vz, ox, oz, radius, zone)
-                            || !world.getChunkManager().isChunkLoaded(ox >> 4, oz >> 4)) {
-                        return nextArea(vil, now);
-                    }
-                    int oy = lastFound != null ? lastFound.getY()
-                            : world.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, ox, oz);
-                    Set<Block> blocks = new HashSet<>(Sources.blocks(item));
-                    finder = new ResourceFinder(world, blocks, new BlockPos(ox, oy, oz), radius, rejected,
-                            p -> !BuilderManager.leases(world).isHeldByOther(Long.toString(p.asLong()), rec.id, world.getTime())
-                                    && Natural.isNatural(world, p, world.getBlockState(p), data.projects()),
-                            (x, z) -> !SearchHops.inZone(vx, vz, x, z, zone));
-                    if (minable()) {
-                        finder.outcrop();
-                    }
-                }
-                ResourceFinder.Found f = finder.tick(v, ModConfig.scanColumnsPerTick, 2);
-                if (f != null) {
-                    BuilderManager.leases(world).tryAcquire(Long.toString(f.target().asLong()), rec.id, now, 600);
-                    mine = new MineSession(BuilderController.this, f.target(), world.getBlockState(f.target()).getBlock(), true);
-                    lastFound = f.target();
-                    finder = null;
-                    progress();
-                    return Result.RUNNING;
-                }
-                if (finder.exhausted()) {
-                    finder = null;
-                    if (lastFound != null) {
-                        cx = lastFound.getX();
-                        cz = lastFound.getZ();
-                        searched.add(new int[]{cx, cz});
-                        lastFound = null;
-                    }
-                    return nextArea(vil, now);
-                }
-                progress();
-                return Result.RUNNING;
-            }
-            BlockPos target = mine.target;
-            BlockState before = world.getBlockState(target);
-            String cutWood = before.isIn(BlockTags.LOGS) ? woodOf(before) : null;
-            MineSession.Result r = mine.tick();
-            targetText = shortId(item) + (mine.percent() > 0 ? " (" + (int) mine.percent() + "%)" : "");
-            if (r == MineSession.Result.RUNNING) {
-                // nunca se enterrar atrás de um recurso de superfície
-                if (buried(3)) {
-                    releaseMine(mine);
-                    mine = null;
-                    rejected.add(target.asLong());
-                    lastError = "parando de cavar para baixo atrás de " + shortId(item);
-                    return minable() && !surfaceOnly && ModConfig.mineEnabled ? startMine(now) : Result.RUNNING;
-                }
-                return Result.RUNNING;
-            }
-            BuilderManager.leases(world).release(Long.toString(target.asLong()), rec.id);
-            if (r == MineSession.Result.DONE) {
-                remember(vil, item, target);
-                if (cutWood != null) {
-                    harvestLeafNear(target);
-                    replantIfTreeGone(target, cutWood);
-                }
-                mine = null;
-                return Result.RUNNING;
-            }
-            if (mine.needsTool) {
-                needsTool = true;
-                lastError = mine.failReason;
-                return Result.FAILED;
-            }
-            rejected.add(target.asLong());
-            mine = null;
-            return Result.RUNNING;
-        }
-
-        /**
-         * A área atual não tem o recurso: anda um diâmetro em linha reta e recomeça; esgotados os saltos, tenta a madeira
-         * dos biomas vizinhos, depois a mina (se o item for mineral) e por fim desiste.
-         */
-        private Result nextArea(VillageRecord vil, long now) {
-            int radius = ModConfig.surfaceSearchRadius;
-            boolean viaMine = minable() && ModConfig.mineEnabled && !surfaceOnly;
-            // recurso de caverna sem nada por perto: não fica andando pela superfície, vai para a mina
-            int maxHops = viaMine ? 0 : ModConfig.surfaceMaxHops;
-            while (hops < maxHops) {
-                int[] nx = SearchHops.next(vil.center.getX(), vil.center.getZ(), cx, cz, searched, 2 * radius, radius,
-                        zoneRadius(vil), ModConfig.surfaceMaxDistance);
-                if (nx == null) {
-                    break;
-                }
-                BlockPos g = groundPoint(nx[0], nx[1]);
-                if (g == null) {
-                    searched.add(nx); // chunk não carregado ou água: tenta outra direção
-                    hops++;
-                    continue;
-                }
-                hopTarget = nx;
-                hopWalk = new Walker(surfacePoints(v.getBlockPos(), g), false);
-                progress();
-                return Result.RUNNING;
-            }
-            if (Sources.blocks(item).stream().anyMatch(b -> Registries.BLOCK.getId(b).getPath().endsWith("_log"))
-                    && switchWood(searched)) {
-                return Result.FAILED; // replaneja com a nova madeira
-            }
-            if (viaMine) {
-                return startMine(now);
-            }
-            if (TerrainPit.isTerrain(item) && pitOff) {
-                markInfeasible(item, "cascalheira ocupada e nada fora da vila");
-                lastError = "sem " + shortId(item) + " fora da vila agora";
-                return Result.FAILED;
-            }
-            markInfeasible(item, "nenhum recurso fora da vila");
-            lastError = "nenhum recurso fora da zona da vila: " + shortId(item);
-            return Result.FAILED;
-        }
-
-        private Result tickHop(long now) {
-            setState(BuilderState.TRAVELING_TO_RESOURCE);
-            targetText = "nova área de busca";
-            Walker.Status st = hopWalk.tick(BuilderController.this, now, 2.5);
-            if (st == Walker.Status.RUNNING) {
-                return Result.RUNNING;
-            }
-            hopWalk = null;
-            searched.add(hopTarget);
-            hops++;
-            if (st == Walker.Status.ARRIVED) {
-                cx = hopTarget[0];
-                cz = hopTarget[1];
-                finder = null;
-                lastFound = null;
-                sheep = null;
-            }
-            hopTarget = null;
-            return Result.RUNNING;
-        }
-
         // ---------------------------------------------------------------- lã
 
         private Result tickSheep(long now) {
@@ -2207,20 +2347,33 @@ public final class BuilderController {
                 setState(BuilderState.SEARCHING_RESOURCE);
                 if (!centered) {
                     beginSearch(vil);
+                    if (memWalk != null) {
+                        return Result.RUNNING;
+                    }
                 }
-                if (memWalk != null) {
-                    return travelToMemory(now);
-                }
-                int r = ModConfig.surfaceSearchRadius;
+                int r = scanRadius();
                 // ovelhas de criadouros da vila valem normalmente: não há filtro de zona aqui
                 List<SheepEntity> l = world.getEntitiesByClass(SheepEntity.class,
-                        new Box(cx - r, v.getY() - 40, cz - r, cx + r, v.getY() + 40, cz + r),
+                        new Box(cx - r, v.getY() - 48, cz - r, cx + r, v.getY() + 48, cz + r),
                         s -> s.isAlive() && !s.isSheared() && !s.isBaby() && s.getColor() == DyeColor.WHITE);
                 if (l.isEmpty()) {
-                    return nextArea(vil, now);
+                    return nothingHere(vil, now);
                 }
                 l.sort(Comparator.comparingDouble(s -> s.squaredDistanceTo(v)));
                 sheep = l.get(0);
+            }
+            if (v.squaredDistanceTo(sheep) > 576) {
+                setState(BuilderState.TRAVELING_TO_RESOURCE);
+                targetText = "ovelha";
+                if (targetWalk == null) {
+                    BlockPos g = groundPoint(sheep.getBlockX(), sheep.getBlockZ());
+                    targetWalk = new Walker(surfacePoints(v.getBlockPos(), g != null ? g : sheep.getBlockPos()), false);
+                }
+                Walker.Status st = targetWalk.tick(BuilderController.this, now, 3.0);
+                if (st != Walker.Status.RUNNING) {
+                    targetWalk = null;
+                }
+                return Result.RUNNING;
             }
             if (v.squaredDistanceTo(sheep) > 6.25) {
                 setState(BuilderState.TRAVELING_TO_RESOURCE);
@@ -2827,7 +2980,6 @@ public final class BuilderController {
                     afterPlace(now);
                     return Result.DONE;
                 }
-                Blueprint.Entry e = bp.entries.get(idx);
                 if (project.done.get(idx) || project.skipped.get(idx)) {
                     idx++;
                     continue;
@@ -2844,8 +2996,8 @@ public final class BuilderController {
                         continue;
                     }
                 }
-                BlockPos pos = project.origin.add(e.rel());
-                BlockState want = e.state();
+                BlockPos pos = project.origin.add(bp.entries.get(idx).rel());
+                BlockState want = effState(idx);
                 if (!world.getChunkManager().isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) {
                     idx++;
                     continue;
@@ -2857,9 +3009,9 @@ public final class BuilderController {
                     idx++;
                     continue;
                 }
-                String item = e.item();
+                String item = effItem(idx);
                 if (item != null) {
-                    if (infeasibleCount.getOrDefault(item, 0) >= 3) {
+                    if (infeasibleCount.getOrDefault(item, 0) >= 3 && !trySubstitute(item, now)) {
                         project.skipped.set(idx);
                         data.markDirty();
                         idx++;
@@ -2939,10 +3091,10 @@ public final class BuilderController {
                 }
                 int dep = bp.dependentOf(idx);
                 if (dep >= 0) {
-                    Blueprint.Entry de = bp.entries.get(dep);
-                    BlockPos dp = project.origin.add(de.rel());
-                    if (world.getBlockState(dp) != de.state()) {
-                        world.setBlockState(dp, de.state(), Block.NOTIFY_ALL);
+                    BlockPos dp = project.origin.add(bp.entries.get(dep).rel());
+                    BlockState ds = effState(dep);
+                    if (world.getBlockState(dp) != ds) {
+                        world.setBlockState(dp, ds, Block.NOTIFY_ALL);
                     }
                     project.done.set(dep);
                 }

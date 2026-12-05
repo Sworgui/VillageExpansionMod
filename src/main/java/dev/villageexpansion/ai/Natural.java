@@ -88,6 +88,35 @@ final class Natural {
         return false;
     }
 
+    /**
+     * Todos os troncos ligados a este (a árvore inteira), ordenados de cima para baixo: cortando nessa ordem
+     * o villager se apoia no próprio tronco e desce, em vez de deixar o alto da árvore de pé.
+     */
+    static java.util.List<BlockPos> treeLogs(ServerWorld w, BlockPos start) {
+        java.util.List<BlockPos> out = new java.util.ArrayList<>();
+        Set<Long> seen = new HashSet<>();
+        ArrayDeque<BlockPos> queue = new ArrayDeque<>();
+        queue.add(start.toImmutable());
+        seen.add(start.asLong());
+        while (!queue.isEmpty() && out.size() < 250) {
+            BlockPos p = queue.poll();
+            out.add(p);
+            for (int dx = -1; dx <= 1; dx++) {
+                for (int dy = -1; dy <= 1; dy++) {
+                    for (int dz = -1; dz <= 1; dz++) {
+                        BlockPos n = p.add(dx, dy, dz);
+                        if (!seen.contains(n.asLong()) && w.getBlockState(n).isIn(BlockTags.LOGS)) {
+                            seen.add(n.asLong());
+                            queue.add(n.toImmutable());
+                        }
+                    }
+                }
+            }
+        }
+        out.sort(java.util.Comparator.comparingInt(BlockPos::getY).reversed());
+        return out;
+    }
+
     /** Arenito natural fica sob areia; arenito de casa de vila de deserto não. */
     private static boolean sandAbove(ServerWorld w, BlockPos pos) {
         for (int i = 1; i <= 12; i++) {

@@ -274,6 +274,16 @@ public final class Blueprint {
         return st;
     }
 
+    /** O mesmo bloco com outro material (red_sandstone_stairs -> sandstone_stairs), mantendo as propriedades. */
+    public static BlockState swap(BlockState st, String itemId) {
+        Identifier id = Identifier.tryParse(itemId);
+        if (id == null || !Registries.BLOCK.containsId(id)) {
+            return st;
+        }
+        Block b = Registries.BLOCK.get(id);
+        return b == st.getBlock() ? st : copyProps(st, b);
+    }
+
     private static BlockState copyProps(BlockState from, Block to) {
         BlockState s = to.getDefaultState();
         for (Property<?> p : from.getProperties()) {

@@ -61,14 +61,6 @@ da vila) em vez de buracos de 1 bloco espalhados pelo terreno. O poço é raso d
 andando. Quando acaba, outro é aberto perto. Se o poço não tiver o bloco procurado (areia numa vila de planície),
 a busca normal de superfície assume.
 
-A busca varre **em altura também**: a faixa vertical de cada coluna acompanha a superfície daquela coluna
-(até 18 blocos acima dela), então uma árvore no alto de uma colina, ou um afloramento numa encosta, entram na busca
-mesmo que o construtor esteja num vale. Antes a faixa era medida pela altura de onde ele estava e deixava a colina
-de fora.
-
-Quando a madeira pedida já está completa mas a árvore continua de pé, ele **termina de derrubá-la** (até 48 blocos,
-só a árvore que começou) em vez de deixar o tronco cortado no meio — é também o que permite replantar a muda na base.
-
 **Pedra e minérios na superfície** valem só em **afloramento** (parede de morro, com face lateral livre e espaço para
 ficar de pé ao lado). Sem isso o construtor mineraria o bloco de cima, depois o de baixo, e acabaria num poço de 1x1
 sem saída — era o que acontecia ao procurar cobblestone. Sem afloramento por perto, a pedra vem da **mina planejada**
@@ -76,13 +68,22 @@ sem saída — era o que acontecia ao procurar cobblestone. Sem afloramento por 
 do terreno em volta, ele para de cavar e vai para a mina; e se mesmo assim ficar preso num buraco, a recuperação o
 tira de lá.
 
-**Superfície** (`surfaceSearchRadius`, padrão 30):
-1. O construtor procura o recurso num raio de 30 blocos de onde está. Árvores, minérios e demais blocos dentro do
-   raio `villageRadius` (padrão 48) do centro da vila são **ignorados** (ovelhas de criadouros da vila valem).
-2. Se não achar, anda **um diâmetro (60 blocos) em linha reta**, afastando-se da vila, e começa uma nova busca ali
-   (até `surfaceMaxHops` vezes, no máximo `surfaceMaxDistance` do centro da vila). A busca olha os blocos de **todos
-   os biomas** da região, não só o do projeto; se a madeira do bioma da casa não existir por perto e a casa ainda não
-   tem blocos, a casa passa a usar a madeira mais comum das árvores ao redor.
+**Superfície — varredura, não caminhada às cegas.** O construtor varre o terreno em anéis crescentes a partir do
+ponto de partida (o último local conhecido daquele recurso, senão onde ele está), examinando poucas colunas por tick
+e só em chunks carregados. Achado o alvo acessível mais próximo, **aí** ele caminha até lá por pontos de passagem.
+Não existe mais "escolher uma direção e andar 60 blocos para tentar de novo", que rendia mais problema que solução.
+- Raio da varredura: `surfaceMaxRadius` (96) para madeira, areia e lã; `surfaceSearchRadius` (30) para recursos de
+  caverna — se não há afloramento perto, o caso é de mina, não de caminhada. Limite geral a partir do centro da
+  vila: `surfaceMaxDistance` (300).
+- Árvores, minérios e demais blocos dentro da zona da vila são **ignorados** (ovelhas de criadouros valem).
+- A varredura olha **em altura** também: a faixa vertical de cada coluna acompanha a superfície daquela coluna
+  (até 18 blocos acima), então árvore no alto de colina e afloramento em encosta entram na busca mesmo com o
+  construtor num vale.
+- Blocos de **todos os biomas próximos** entram; se a madeira do bioma da casa não existir por perto e a casa ainda
+  não tem blocos colocados, ela passa a usar a madeira mais comum das árvores ao redor.
+- **Madeira é cortada por árvore inteira**, de cima para baixo: ele se apoia no próprio tronco (um bloco acima do
+  alvo) e desce cortando. Antes ele só alcançava uns 5 blocos de altura a partir do chão e o alto da árvore ficava
+  de pé. No fim ele desce, colhe uma folha e replanta a muda na base.
 
 **Mina compartilhada** (uma por vila; `mineEnabled`): recursos de caverna — pedra, carvão, ferro, cobre, ouro,
 redstone, lápis, esmeralda, diamante, deepslate — vão para a mina **assim que** não houver nenhum em afloramento
@@ -104,6 +105,15 @@ vez de cavar 100 blocos antes de aproveitar nada.
   depois, uma **placa sem texto** é colocada no ponto.
 - Suprimentos (tochas, cercas, tábuas) são planejados antes de entrar na mina e nunca tiram da casa em construção;
   se não houver, a mina é escavada sem eles e eles são colocados numa revisita quando houver material.
+
+## Materiais equivalentes (em vez de blocos faltando)
+Quando o material do template não existe na região, a obra **troca por um equivalente da mesma família** em vez de
+ignorar os blocos: `red_sand` → `sand`, `red_sandstone_stairs` → `sandstone_stairs`, `cobbled_deepslate` →
+`cobblestone`, `deepslate_bricks` → `stone_bricks`, terracotta colorida → lisa, `coarse_dirt`/`podzol`/`mud` →
+`dirt`, granito/diorito/andesito → `stone`, e o contrário também (numa vila de badlands, `sand` → `red_sand`).
+A troca vale para todas as variantes (escada, laje, parede, polido, liso) porque é feita por pedaços do nome, e a
+forma do bloco é preservada. A escolha é por projeto, fica salva no mundo, e só acontece quando o material original
+não está por perto nem tem receita. Era isso que faltava no caso do *red sand*.
 
 ## Mods e datapacks
 - **Receitas**: lidas do RecipeManager (qualquer mod), com preferência a receitas vanilla viáveis.

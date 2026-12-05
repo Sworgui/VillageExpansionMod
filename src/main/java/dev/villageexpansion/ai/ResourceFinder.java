@@ -95,7 +95,9 @@ final class ResourceFinder {
                     continue;
                 }
                 tries++;
-                BlockPos stand = Stand.find(w, v, c, ModConfig.mineReach, false, true, Set.of(), 3);
+                // perto: exige rota; longe: basta um apoio válido (o villager caminha até lá por etapas)
+                boolean near = c.getSquaredDistance(v.getBlockPos()) <= 24 * 24;
+                BlockPos stand = Stand.find(w, v, c, ModConfig.mineReach, false, near, Set.of(), 3);
                 if (stand != null) {
                     return new Found(c, stand);
                 }

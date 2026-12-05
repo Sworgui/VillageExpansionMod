@@ -11,6 +11,9 @@
 | §6 Estações e leases | `BuilderController.CraftTask`, `core/LeaseManager` |
 | Espaço sólido para a estação (inclusive saindo da água) | `ai/Stand.placeSpot/placeable/standNextTo`, `CraftTask.prepareStation` |
 | Busca em altura (colinas) | `ai/ResourceFinder` (faixa vertical pela superfície da coluna) |
+| Varredura ampla + caminhada até o alvo | `GatherTask.tickSearch/onFound/tickTargetWalk`, `ai/Walker` |
+| Árvore inteira (subindo no tronco) | `ai/Natural.treeLogs`, `GatherTask.tickCut/reachableOrClimb/endTree` |
+| Materiais equivalentes | `core/BlockSwap` (testado), `Project.substitutes`, `BuilderController.effItem/effState/trySubstitute`, `Blueprint.swap` |
 | Terminar a árvore começada | `GatherTask.keepFinishingTree/treeRemnant`, `Natural.outsideProjects` |
 | §7 Coleta e mineração | `ai/ResourceFinder`, `ai/MineSession`, `core/MiningMath` |
 | §8 Navegação / Brain vanilla | `ai/Nav`, `BuilderController.yielding` |
