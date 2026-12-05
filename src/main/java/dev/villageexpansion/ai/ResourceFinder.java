@@ -35,6 +35,7 @@ final class ResourceFinder {
     private final Predicate<BlockPos> available;
     private final ColumnFilter columns;
     private boolean underground;
+    private boolean outcrop;
     private final List<BlockPos> cands = new ArrayList<>();
     private int radius;
     private int k;
@@ -54,6 +55,16 @@ final class ResourceFinder {
         this.maxRadius = maxRadius;
         this.rejected = rejected;
         this.available = available;
+    }
+
+    /**
+     * Modo afloramento (pedra e minérios na superfície): só aceita blocos com uma face LATERAL livre e no nível
+     * da superfície. Sem isso o construtor mineraria o bloco de cima, depois o de baixo, e acabaria num poço
+     * de 1x1 do qual não sai; pedra sem afloramento é assunto da mina planejada.
+     */
+    ResourceFinder outcrop() {
+        this.outcrop = true;
+        return this;
     }
 
     /** Modo mina: só enxerga minérios expostos ao ar e examina uma faixa vertical ao redor da origem. */
@@ -140,6 +151,9 @@ final class ResourceFinder {
 
     /** Exposto ao ar ou coberto por no máximo 4 blocos (o minerador escava a cobertura). */
     private boolean accessible(BlockPos p, int surface) {
+        if (outcrop) {
+            return outcropExposed(p) && p.getY() >= surface - 1;
+        }
         for (Direction d : Direction.values()) {
             BlockPos n = p.offset(d);
             if (w.getBlockState(n).getCollisionShape(w, n).isEmpty()) {
@@ -147,5 +161,18 @@ final class ResourceFinder {
             }
         }
         return !underground && surface - p.getY() <= 4;
+    }
+
+    /** Face lateral livre com espaço para o villager ficar de pé ao lado (parede de morro, pedreira natural). */
+    private boolean outcropExposed(BlockPos p) {
+        for (Direction d : Direction.Type.HORIZONTAL) {
+            BlockPos n = p.offset(d);
+            BlockPos above = n.up();
+            if (w.getBlockState(n).getCollisionShape(w, n).isEmpty()
+                    && w.getBlockState(above).getCollisionShape(w, above).isEmpty()) {
+                return true;
+            }
+        }
+        return false;
     }
 }

@@ -14,7 +14,16 @@ Mina: `MinePlanTest` (profundidade mínima da rampa, células andáveis e sem so
 todo trecho alcançável a partir de células já abertas, ramais ligados à espinha, suportes/tochas/baús dentro do volume)
 e `SearchHopsTest` (zona da vila, salto de um diâmetro, rejeição de pontos já buscados e longe demais).
 
+Caminhos: `PathGridTest` (rota reta em terreno plano, desvio de obstáculo, recusa de degrau maior que 1, sem rota
+quando cercado, falhas de grama só em trechos retos e planos, nunca nas pontas).
+Cascalheira: `PitPlanTest` (cobre cada célula uma vez, só 2 camadas, células consecutivas vizinhas, primeira camada
+inteira antes da segunda).
+
 ## Não coberto por testes automatizados
+O código de caminhos, cascalheira, replantio, prédios de profissão e retomada de obra que usa o Minecraft
+(`PathBuild`, `PathTask`, `TerrainPit`, `HouseTemplates`, `Blueprint.jobSite`, `queuePath`, `completeProject`)
+também só teve verificação de sintaxe e de tipos próprios.
+
 O código da mina que usa o Minecraft (`MineSite`, `MineWork`, `MineGather`, `MineHazards`, `Walker`, `GatherTask`)
 só teve verificação de sintaxe e de tipos próprios; precisa de teste em jogo (entrada, descida, vedação de lava/água,
 teletransporte de segurança, vários construtores na mesma mina).

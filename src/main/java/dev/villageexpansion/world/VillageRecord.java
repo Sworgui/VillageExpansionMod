@@ -1,5 +1,7 @@
 package dev.villageexpansion.world;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.UUID;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.util.math.BlockPos;
@@ -10,6 +12,12 @@ public final class VillageRecord {
     public BlockPos center;
     public String style = "plains";
     public boolean hasBell;
+    /** Canto da cascalheira da vila (poço de terra/areia), ou null se ainda não existe. */
+    public BlockPos pit;
+    /** Quantas células do poço já foram escavadas (ver {@link dev.villageexpansion.core.PitPlan}). */
+    public int pitDone;
+    /** Último lugar onde cada recurso foi obtido: atalho para a próxima busca (compartilhado na vila). */
+    public final Map<String, BlockPos> lastResource = new LinkedHashMap<>();
 
     public VillageRecord(UUID id, BlockPos center) {
         this.id = id;
@@ -22,6 +30,15 @@ public final class VillageRecord {
         n.putLong("center", center.asLong());
         n.putString("style", style);
         n.putBoolean("bell", hasBell);
+        if (pit != null) {
+            n.putLong("pit", pit.asLong());
+            n.putInt("pitDone", pitDone);
+        }
+        NbtCompound lr = new NbtCompound();
+        for (Map.Entry<String, BlockPos> e : lastResource.entrySet()) {
+            lr.putLong(e.getKey(), e.getValue().asLong());
+        }
+        n.put("lastRes", lr);
         return n;
     }
 
@@ -29,6 +46,14 @@ public final class VillageRecord {
         VillageRecord v = new VillageRecord(n.getUuid("id"), BlockPos.fromLong(n.getLong("center")));
         v.style = n.getString("style");
         v.hasBell = n.getBoolean("bell");
+        if (n.contains("pit")) {
+            v.pit = BlockPos.fromLong(n.getLong("pit"));
+            v.pitDone = n.getInt("pitDone");
+        }
+        NbtCompound lr = n.getCompound("lastRes");
+        for (String k : lr.getKeys()) {
+            v.lastResource.put(k, BlockPos.fromLong(lr.getLong(k)));
+        }
         return v;
     }
 }

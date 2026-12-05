@@ -42,12 +42,14 @@ import net.minecraft.entity.ai.brain.Activity;
 import net.minecraft.entity.ai.brain.MemoryModuleType;
 import net.minecraft.entity.passive.SheepEntity;
 import net.minecraft.entity.passive.VillagerEntity;
+import net.minecraft.village.VillagerProfession;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.registry.Registries;
 import net.minecraft.registry.tag.BlockTags;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.sound.SoundCategory;
+import net.minecraft.state.property.Properties;
 import net.minecraft.text.MutableText;
 import net.minecraft.text.Text;
 import net.minecraft.util.DyeColor;
@@ -286,10 +288,11 @@ public final class BuilderController {
         nav.clear();
         recoveries++;
         if (recoveries >= 4 && project != null) {
-            project.cooldownUntil = now + 3000;
+            project.cooldownUntil = now + 1200;
             releaseProject();
             recoveries = 0;
         }
+        unstick();
         setState(BuilderState.RECOVERING);
         recoverUntil = now + 40;
         nextDecision = now + 40;
@@ -330,6 +333,20 @@ public final class BuilderController {
             return;
         }
         project = p;
+        if (p.kind == Project.Kind.PATH) {
+            bp = null;
+            if (p.status == Project.Status.PLANNED) {
+                p.status = Project.Status.BUILDING;
+                data.markDirty();
+            }
+            if (p.finished(p.path.size())) {
+                completeProject(now);
+                return;
+            }
+            goalText = "caminho da vila";
+            tasks.add(new PathTask());
+            return;
+        }
         bp = Blueprint.forProject(world, p);
         if (bp == null) {
             lastError = "template inválido: " + p.templateId;
@@ -348,13 +365,17 @@ public final class BuilderController {
             completeProject(now);
             return;
         }
-        goalText = p.kind == Project.Kind.BELL ? "sino da vila" : "casa";
+        goalText = switch (p.kind) {
+            case BELL -> "sino da vila";
+            case JOB -> "casa de profissão";
+            default -> "casa";
+        };
         tasks.add(new PlaceTask());
     }
 
     /** Migra a paleta de um projeto salvo quando o bioma do terreno definitivo indica outra madeira. */
     private void refreshPalette() {
-        if (project.kind != Project.Kind.HOUSE || project.woodLocked) {
+        if (project.kind == Project.Kind.BELL || project.kind == Project.Kind.PATH || project.woodLocked) {
             return;
         }
         BiomePalette.Entry pal = BiomeResolver.palette(world, project.origin);
@@ -454,11 +475,21 @@ public final class BuilderController {
         data.markDirty();
     }
 
-    /** Casa para um Villager sem residência, ou o Sino quando a vila ainda não foi finalizada. */
+    /**
+     * Na ordem: casa para quem não tem casa, caminho para uma obra que ainda não tem, prédio de profissão,
+     * e o Sino quando a vila ainda não foi finalizada.
+     */
     private boolean queueNewWork(VillageRecord vil, long now) {
         UUID resident = pickResident(vil, now);
         if (resident != null) {
-            tasks.add(new SiteSearchTask(vil, resident));
+            tasks.add(new SiteSearchTask(vil, resident, false));
+            return true;
+        }
+        if (queuePath(vil, now)) {
+            return true;
+        }
+        if (needsJobSite(vil)) {
+            tasks.add(new SiteSearchTask(vil, null, true));
             return true;
         }
         boolean anyActive = false;
@@ -468,7 +499,70 @@ public final class BuilderController {
         if (!vil.hasBell && !anyActive) {
             return createBellProject(vil, now);
         }
+        for (Project p : data.projectsOf(vil.id)) {
+            if (p.active() && now < p.cooldownUntil) {
+                idle("obra parada por falta de material; vai tentar de novo");
+                nextDecision = now + 200;
+                return true;
+            }
+        }
         return false;
+    }
+
+    /** Cria o caminho da próxima obra concluída que ainda não tem um. */
+    private boolean queuePath(VillageRecord vil, long now) {
+        if (!ModConfig.pathsEnabled) {
+            return false;
+        }
+        Project house = PathBuild.nextWithoutPath(data, vil);
+        if (house == null) {
+            return false;
+        }
+        house.pathDone = true;
+        data.markDirty();
+        Project p = PathBuild.create(world, data, vil, house, Blueprint.forProject(world, house));
+        if (p == null) {
+            ModConfig.LOG.info("Sem rota de caminho para a obra {}", house.id);
+            nextDecision = now + 20;
+            return true;
+        }
+        claim(p, now);
+        return true;
+    }
+
+    /** A vila precisa de mais um prédio de profissão? (um a cada duas moradias, se houver villager sem profissão) */
+    private boolean needsJobSite(VillageRecord vil) {
+        if (!ModConfig.jobHouses) {
+            return false;
+        }
+        int jobs = 0;
+        int homes = 0;
+        for (Project p : data.projectsOf(vil.id)) {
+            boolean counts = p.active() || p.status == Project.Status.COMPLETED;
+            if (!counts) {
+                continue;
+            }
+            if (p.kind == Project.Kind.JOB) {
+                jobs++;
+            } else if (p.kind == Project.Kind.HOUSE) {
+                homes++;
+            }
+        }
+        if (jobs >= Math.max(1, homes / 2)) {
+            return false;
+        }
+        return jobs == 0 || joblessNearby(vil) > 0;
+    }
+
+    private int joblessNearby(VillageRecord vil) {
+        Box box = new Box(vil.center).expand(ModConfig.maxVillageRadius);
+        int n = 0;
+        for (VillagerEntity e : world.getEntitiesByClass(VillagerEntity.class, box, x -> x.isAlive() && !x.isBaby())) {
+            if (e.getVillagerData().getProfession() == VillagerProfession.NONE) {
+                n++;
+            }
+        }
+        return n;
     }
 
     private boolean createBellProject(VillageRecord vil, long now) {
@@ -530,6 +624,28 @@ public final class BuilderController {
 
     private void completeProject(long now) {
         Project p = project;
+        if (p.kind != Project.Kind.PATH && p.skipped.cardinality() > 0 && p.retries < 2) {
+            // blocos ignorados por falta de material NÃO são casa pronta: a obra volta para a fila
+            int pending = p.skipped.cardinality();
+            p.retries++;
+            p.skipped.clear();
+            infeasibleUntil.clear();
+            infeasibleCount.clear();
+            p.status = Project.Status.PLANNED;
+            p.cooldownUntil = now + 2400;
+            ModConfig.LOG.info("Obra {} incompleta ({} blocos sem material); tentativa {} de 3",
+                    p.id, pending, p.retries + 1);
+            lastError = "casa incompleta: faltam " + pending + " blocos; nova tentativa em 2 min";
+            rec.lastError = lastError;
+            leaveSite(p);
+            releaseProject();
+            idle(lastError);
+            nextDecision = now + 60;
+            recoveries = 0;
+            repeat.reset();
+            data.markDirty();
+            return;
+        }
         p.status = Project.Status.COMPLETED;
         p.completedAt = now;
         if (p.kind == Project.Kind.BELL) {
@@ -1137,17 +1253,201 @@ public final class BuilderController {
         return true;
     }
 
+    // ------------------------------------------------------------------ zona da vila, memória e segurança
+
+    /**
+     * Raio da zona da vila: nada dentro dele é colhido. Cresce junto com a vila, então uma casa construída
+     * a 70 blocos do centro também fica protegida (o valor de config é só o mínimo).
+     */
+    int zoneRadius(VillageRecord vil) {
+        int r = ModConfig.villageRadius;
+        for (Project p : data.projectsOf(vil.id)) {
+            if (p.kind == Project.Kind.PATH || p.status == Project.Status.ABANDONED) {
+                continue;
+            }
+            int dx = Math.max(Math.abs(p.origin.getX() - vil.center.getX()),
+                    Math.abs(p.origin.getX() + p.sizeX - vil.center.getX()));
+            int dz = Math.max(Math.abs(p.origin.getZ() - vil.center.getZ()),
+                    Math.abs(p.origin.getZ() + p.sizeZ - vil.center.getZ()));
+            r = Math.max(r, (int) Math.ceil(Math.hypot(dx, dz)) + 8);
+        }
+        return Math.min(r, ModConfig.maxVillageRadius + 24);
+    }
+
+    /** Último lugar onde a vila obteve esse recurso, se ainda fizer sentido usá-lo como atalho. */
+    BlockPos recall(VillageRecord vil, String item) {
+        BlockPos p = vil.lastResource.get(item);
+        if (p == null) {
+            return null;
+        }
+        boolean wool = Sources.WOOL.equals(item);
+        if (!p.isWithinDistance(vil.center, ModConfig.surfaceMaxDistance)) {
+            vil.lastResource.remove(item);
+            data.markDirty();
+            return null;
+        }
+        if (!wool && SearchHops.inZone(vil.center.getX(), vil.center.getZ(), p.getX(), p.getZ(), zoneRadius(vil))) {
+            vil.lastResource.remove(item);
+            data.markDirty();
+            return null;
+        }
+        return p;
+    }
+
+    void remember(VillageRecord vil, String item, BlockPos pos) {
+        vil.lastResource.put(item, pos.toImmutable());
+        data.markDirty();
+    }
+
+    /** Altura do terreno em volta (não da própria coluna): detecta o villager dentro de um buraco de 1x1. */
+    private int surfaceAround(BlockPos p) {
+        int best = Integer.MIN_VALUE;
+        for (int dx = -2; dx <= 2; dx += 2) {
+            for (int dz = -2; dz <= 2; dz += 2) {
+                if (dx == 0 && dz == 0) {
+                    continue;
+                }
+                int x = p.getX() + dx;
+                int z = p.getZ() + dz;
+                if (!world.getChunkManager().isChunkLoaded(x >> 4, z >> 4)) {
+                    continue;
+                }
+                best = Math.max(best, world.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, x, z) - 1);
+            }
+        }
+        return best;
+    }
+
+    /** Está enterrado mais de {@code depth} blocos abaixo do terreno em volta (e não é a mina). */
+    boolean buried(int depth) {
+        int around = surfaceAround(v.getBlockPos());
+        return around != Integer.MIN_VALUE && around - v.getBlockY() > depth && !insideMine();
+    }
+
+    /** Tira o construtor de um buraco em que ele mesmo se enfiou. */
+    private void unstick() {
+        if (!buried(3)) {
+            return;
+        }
+        BlockPos g = groundPoint(v.getBlockX(), v.getBlockZ());
+        if (g == null) {
+            for (int r = 2; r <= 6 && g == null; r += 2) {
+                g = groundPoint(v.getBlockX() + r, v.getBlockZ());
+                if (g == null) {
+                    g = groundPoint(v.getBlockX(), v.getBlockZ() + r);
+                }
+            }
+        }
+        if (g != null && ModConfig.allowElevatedTeleport) {
+            nav.clear();
+            v.getNavigation().stop();
+            v.requestTeleport(g.getX() + 0.5, g.getY(), g.getZ() + 0.5);
+            ModConfig.LOG.info("[{}] estava preso num buraco; subiu para {}",
+                    v.getUuid().toString().substring(0, 8), g);
+            progress();
+        }
+    }
+
+    // ------------------------------------------------------------------ árvores: folhas e replantio
+
+    private static final Map<String, String> SAPLINGS = Map.of("mangrove", "minecraft:mangrove_propagule");
+
+    private static String saplingOf(String wood) {
+        return SAPLINGS.getOrDefault(wood, "minecraft:" + wood + "_sapling");
+    }
+
+    /** Nome da madeira de um bloco de tronco ("oak_log" -> "oak"), ou null. */
+    private static String woodOf(BlockState s) {
+        String path = Registries.BLOCK.getId(s.getBlock()).getPath();
+        if (path.startsWith("stripped_")) {
+            path = path.substring("stripped_".length());
+        }
+        for (String suffix : new String[]{"_log", "_wood"}) {
+            if (path.endsWith(suffix)) {
+                return path.substring(0, path.length() - suffix.length());
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Quebra uma folha natural ao lado do tronco cortado e guarda o que cair (saplings, gravetos, maçãs).
+     * As folhas iriam cair sozinhas de qualquer forma; é daí que vêm as mudas para replantar.
+     */
+    void harvestLeafNear(BlockPos pos) {
+        for (BlockPos p : BlockPos.iterate(pos.add(-2, -1, -2), pos.add(2, 3, 2))) {
+            BlockState s = world.getBlockState(p);
+            if (!s.isIn(BlockTags.LEAVES) || !s.contains(Properties.PERSISTENT) || s.get(Properties.PERSISTENT)) {
+                continue;
+            }
+            List<ItemStack> drops = Block.getDroppedStacks(s, world, p, world.getBlockEntity(p), v,
+                    v.getMainHandStack());
+            world.breakBlock(p, false, v);
+            for (ItemStack d : drops) {
+                String id = Tools.idOf(d);
+                if (id.endsWith("_sapling") || id.equals("minecraft:mangrove_propagule")
+                        || id.equals("minecraft:stick") || id.equals("minecraft:apple")) {
+                    receive(id, d.getCount());
+                }
+            }
+            progress();
+            return;
+        }
+    }
+
+    /** Se o tronco acabou, planta uma muda da mesma madeira na base (quando houver muda no estoque). */
+    void replantIfTreeGone(BlockPos broken, String wood) {
+        if (wood == null) {
+            return;
+        }
+        BlockPos p = broken;
+        for (int i = 0; i < 24; i++) {
+            if (!world.getBlockState(p.down()).isIn(BlockTags.LOGS)) {
+                break;
+            }
+            p = p.down();
+        }
+        BlockState at = world.getBlockState(p);
+        if (!at.isAir() && !at.isReplaceable()) {
+            return; // o tronco ainda está de pé: o replantio fica para o último bloco
+        }
+        BlockState soil = world.getBlockState(p.down());
+        if (!soil.isIn(BlockTags.DIRT) && !soil.isOf(Blocks.MUD)) {
+            return;
+        }
+        String item = saplingOf(wood);
+        if (available(item) < 1) {
+            return;
+        }
+        Identifier id = Identifier.tryParse(item);
+        if (id == null || !Registries.BLOCK.containsId(id)) {
+            return;
+        }
+        BlockState st = Registries.BLOCK.get(id).getDefaultState();
+        if (!st.canPlaceAt(world, p) || !consume(item, 1)) {
+            return;
+        }
+        world.setBlockState(p, st, Block.NOTIFY_ALL);
+        v.swingHand(Hand.MAIN_HAND);
+        progress();
+        if (ModConfig.verbose) {
+            ModConfig.LOG.info("[{}] replantou {} em {}", v.getUuid().toString().substring(0, 8), item, p);
+        }
+    }
+
     // ------------------------------------------------------------------ tarefas
 
     /** Procura terreno adequado (em lotes pequenos) e cria o projeto da casa. */
     final class SiteSearchTask extends Task {
         final VillageRecord vil;
         final UUID resident;
+        final boolean job;
         int cursor;
 
-        SiteSearchTask(VillageRecord vil, UUID resident) {
+        SiteSearchTask(VillageRecord vil, UUID resident, boolean job) {
             this.vil = vil;
             this.resident = resident;
+            this.job = job;
         }
 
         @Override
@@ -1157,8 +1457,8 @@ public final class BuilderController {
 
         @Override
         void start() {
-            goalText = "terreno para casa";
-            targetText = resident.toString().substring(0, 8);
+            goalText = job ? "terreno para casa de profissão" : "terreno para casa";
+            targetText = resident != null ? resident.toString().substring(0, 8) : "vila";
         }
 
         @Override
@@ -1174,8 +1474,9 @@ public final class BuilderController {
                 }
                 int idx = cursor++;
                 int ringRadius = 9 + (1 + idx / 8) * 7;
-                if (ringRadius > ModConfig.villageRadius - 6) {
-                    lastError = "sem terreno livre dentro do raio da vila (" + ModConfig.villageRadius + ")";
+                if (ringRadius > ModConfig.maxVillageRadius) {
+                    lastError = "sem terreno plano e livre até " + ModConfig.maxVillageRadius
+                            + " blocos do centro da vila";
                     return Result.FAILED;
                 }
                 BlockPos c = SitePlanner.candidate(vil.center, idx, seed);
@@ -1186,7 +1487,7 @@ public final class BuilderController {
                 BlockPos cc = new BlockPos(c.getX(), g, c.getZ());
                 BiomePalette.Entry pal = BiomeResolver.palette(world, cc);
                 int rot = (int) ((seed + idx) & 3);
-                String tpl = HouseTemplates.pick(world, pal.style(), rot, pal.wood(), seed + idx);
+                String tpl = HouseTemplates.pick(world, pal.style(), rot, pal.wood(), seed + idx, job);
                 if (tpl == null) {
                     continue;
                 }
@@ -1200,7 +1501,7 @@ public final class BuilderController {
                 }
                 Project p = new Project(UUID.randomUUID());
                 p.villageId = vil.id;
-                p.kind = Project.Kind.HOUSE;
+                p.kind = job ? Project.Kind.JOB : Project.Kind.HOUSE;
                 p.origin = origin;
                 p.rotation = rot;
                 p.templateId = tpl;
@@ -1213,8 +1514,8 @@ public final class BuilderController {
                 p.resident = resident;
                 claim(p, now);
                 data.put(p);
-                ModConfig.LOG.info("Projeto de casa {} em {} (template {}, madeira {}, residente {})",
-                        p.id, origin, tpl, p.wood, resident);
+                ModConfig.LOG.info("Projeto de {} {} em {} (template {}, madeira {}, residente {})",
+                        job ? "prédio de profissão" : "casa", p.id, origin, tpl, p.wood, resident);
                 return Result.DONE;
             }
             progress();
@@ -1224,8 +1525,9 @@ public final class BuilderController {
 
     /**
      * Coleta um item do mundo. Na superfície: busca num raio (padrão 30) ao redor de onde o construtor está, ignorando
-     * a zona da vila; se não achar, anda um diâmetro em linha reta e busca de novo. Minerais difíceis (ou que a
-     * superfície não tem) vêm da mina compartilhada da vila.
+     * a zona da vila; se não achar, anda um diâmetro em linha reta e busca de novo. Terra, areia, cascalho e argila
+     * saem da cascalheira da vila (um poço só, em vez de buracos espalhados). Pedra e minérios só são coletados na
+     * superfície em afloramento (parede de morro); sem afloramento, vêm da mina planejada.
      */
     final class GatherTask extends Task {
         final String item;
@@ -1249,6 +1551,12 @@ public final class BuilderController {
         final List<int[]> searched = new ArrayList<>();
         Walker hopWalk;
         int[] hopTarget;
+        // cascalheira (terra/areia/cascalho/argila)
+        boolean pitOff;
+        BlockPos pitSite;
+        Walker pitWalk;
+        MineSession pitMine;
+        String pitLease;
 
         GatherTask(String item, int count) {
             this.item = item;
@@ -1269,18 +1577,31 @@ public final class BuilderController {
 
         @Override
         void abort() {
-            if (mine != null) {
-                mine.cleanup();
-                BuilderManager.leases(world).release(Long.toString(mine.target.asLong()), rec.id);
+            releaseMine(mine);
+            releaseMine(pitMine);
+            if (pitLease != null) {
+                BuilderManager.leases(world).release(pitLease, rec.id);
+                pitLease = null;
             }
             if (mg != null) {
                 mg.abort();
             }
         }
 
+        private void releaseMine(MineSession s) {
+            if (s != null) {
+                s.cleanup();
+                BuilderManager.leases(world).release(Long.toString(s.target.asLong()), rec.id);
+            }
+        }
+
         @Override
         Result tick() {
             if (stockCount(item) >= goal) {
+                if (pitLease != null) {
+                    BuilderManager.leases(world).release(pitLease, rec.id);
+                    pitLease = null;
+                }
                 if (insideMine()) {
                     pushFront(new ExitMineTask());
                     return Result.RUNNING;
@@ -1301,6 +1622,9 @@ public final class BuilderController {
             }
             if (info.get().kind() == GatherInfo.Kind.SHEEP) {
                 return tickSheep(now);
+            }
+            if (!pitOff && !surfaceOnly && TerrainPit.isTerrain(item)) {
+                return tickPit(now);
             }
             if (Sources.mineFirst(item) && mine == null) {
                 if (surfaceOnly || !ModConfig.mineEnabled) {
@@ -1324,6 +1648,9 @@ public final class BuilderController {
                     return Result.RUNNING;
                 }
             }
+            releaseMine(mine);
+            mine = null;
+            finder = null;
             mg = new MineGather(BuilderController.this, item, new HashSet<>(Sources.blocks(item)), rejected);
             return Result.RUNNING;
         }
@@ -1345,29 +1672,121 @@ public final class BuilderController {
             return Result.FAILED;
         }
 
+        // ---------------------------------------------------------------- cascalheira
+
+        private Result tickPit(long now) {
+            VillageRecord vil = villageFor();
+            Set<Block> blocks = new HashSet<>(Sources.blocks(item));
+            if (pitLease == null) {
+                pitLease = "pit:" + vil.id;
+                if (!BuilderManager.leases(world).tryAcquire(pitLease, rec.id, now, 1200)) {
+                    pitLease = null;
+                    pitOff = true; // outro construtor está no poço: busca normal
+                    return Result.RUNNING;
+                }
+            }
+            BuilderManager.leases(world).renew(pitLease, rec.id, now, 1200);
+            if (!TerrainPit.ensure(world, data, vil)) {
+                giveUpPit();
+                return Result.RUNNING;
+            }
+            if (!vil.pit.equals(pitSite)) {
+                // o poço tem esse bloco? (areia não sai de um poço em planície) — testado uma vez por poço
+                if (!TerrainPit.yields(world, vil, blocks)) {
+                    giveUpPit();
+                    return Result.RUNNING;
+                }
+                pitSite = vil.pit;
+            }
+            if (pitMine == null) {
+                BlockPos centre = TerrainPit.centre(vil);
+                if (pitWalk == null && !v.getBlockPos().isWithinDistance(centre, 12)) {
+                    pitWalk = new Walker(surfacePoints(v.getBlockPos(), centre), false);
+                }
+                if (pitWalk != null) {
+                    setState(BuilderState.TRAVELING_TO_RESOURCE);
+                    targetText = "cascalheira";
+                    Walker.Status st = pitWalk.tick(BuilderController.this, now, 2.5);
+                    if (st == Walker.Status.RUNNING) {
+                        return Result.RUNNING;
+                    }
+                    pitWalk = null;
+                    if (st == Walker.Status.FAILED) {
+                        giveUpPit();
+                        return Result.RUNNING;
+                    }
+                }
+                setState(BuilderState.SEARCHING_RESOURCE);
+                BlockPos cell = TerrainPit.nextCell(world, data, vil);
+                if (cell == null) {
+                    if (!TerrainPit.ensure(world, data, vil)) {
+                        giveUpPit();
+                    }
+                    return Result.RUNNING;
+                }
+                pitMine = new MineSession(BuilderController.this, cell, world.getBlockState(cell).getBlock(), true);
+                progress();
+                return Result.RUNNING;
+            }
+            MineSession.Result r = pitMine.tick();
+            targetText = shortId(item) + " (cascalheira)";
+            if (r == MineSession.Result.RUNNING) {
+                return Result.RUNNING;
+            }
+            if (r == MineSession.Result.FAILED) {
+                if (pitMine.needsTool) {
+                    needsTool = true;
+                    lastError = pitMine.failReason;
+                    pitMine.cleanup();
+                    pitMine = null;
+                    return Result.FAILED;
+                }
+                vil.pitDone++; // célula problemática: segue para a próxima
+                data.markDirty();
+            }
+            pitMine.cleanup();
+            pitMine = null;
+            return Result.RUNNING;
+        }
+
         // ---------------------------------------------------------------- superfície
+
+        private void giveUpPit() {
+            pitOff = true;
+            if (pitLease != null) {
+                BuilderManager.leases(world).release(pitLease, rec.id);
+                pitLease = null;
+            }
+        }
+
+        private boolean minable() {
+            return Sources.minable(item);
+        }
 
         private Result tickSurface(long now) {
             VillageRecord vil = villageFor();
             double vx = vil.center.getX();
             double vz = vil.center.getZ();
             int radius = ModConfig.surfaceSearchRadius;
-            int zone = ModConfig.villageRadius;
+            int zone = zoneRadius(vil);
             if (mine == null) {
                 setState(BuilderState.SEARCHING_RESOURCE);
                 if (!centered) {
-                    cx = v.getBlockX();
-                    cz = v.getBlockZ();
+                    BlockPos remembered = recall(vil, item);
+                    cx = remembered != null ? remembered.getX() : v.getBlockX();
+                    cz = remembered != null ? remembered.getZ() : v.getBlockZ();
+                    if (remembered != null) {
+                        lastFound = remembered;
+                        targetText = shortId(item) + " (último local)";
+                    }
                     searched.add(new int[]{cx, cz});
                     centered = true;
                 }
                 if (finder == null) {
                     int ox = lastFound != null ? lastFound.getX() : cx;
                     int oz = lastFound != null ? lastFound.getZ() : cz;
-                    if (SearchHops.fullyInside(vx, vz, ox, oz, radius, zone)) {
-                        return nextArea(vil, now);
-                    }
-                    if (!world.getChunkManager().isChunkLoaded(ox >> 4, oz >> 4)) {
+                    if (SearchHops.fullyInside(vx, vz, ox, oz, radius, zone)
+                            || !world.getChunkManager().isChunkLoaded(ox >> 4, oz >> 4)) {
                         return nextArea(vil, now);
                     }
                     int oy = lastFound != null ? lastFound.getY()
@@ -1377,6 +1796,9 @@ public final class BuilderController {
                             p -> !BuilderManager.leases(world).isHeldByOther(Long.toString(p.asLong()), rec.id, world.getTime())
                                     && Natural.isNatural(world, p, world.getBlockState(p), data.projects()),
                             (x, z) -> !SearchHops.inZone(vx, vz, x, z, zone));
+                    if (minable()) {
+                        finder.outcrop();
+                    }
                 }
                 ResourceFinder.Found f = finder.tick(v, ModConfig.scanColumnsPerTick, 2);
                 if (f != null) {
@@ -1400,13 +1822,29 @@ public final class BuilderController {
                 progress();
                 return Result.RUNNING;
             }
+            BlockPos target = mine.target;
+            BlockState before = world.getBlockState(target);
+            String cutWood = before.isIn(BlockTags.LOGS) ? woodOf(before) : null;
             MineSession.Result r = mine.tick();
             targetText = shortId(item) + (mine.percent() > 0 ? " (" + (int) mine.percent() + "%)" : "");
             if (r == MineSession.Result.RUNNING) {
+                // nunca se enterrar atrás de um recurso de superfície
+                if (buried(3)) {
+                    releaseMine(mine);
+                    mine = null;
+                    rejected.add(target.asLong());
+                    lastError = "parando de cavar para baixo atrás de " + shortId(item);
+                    return minable() && !surfaceOnly && ModConfig.mineEnabled ? startMine(now) : Result.RUNNING;
+                }
                 return Result.RUNNING;
             }
-            BuilderManager.leases(world).release(Long.toString(mine.target.asLong()), rec.id);
+            BuilderManager.leases(world).release(Long.toString(target.asLong()), rec.id);
             if (r == MineSession.Result.DONE) {
+                remember(vil, item, target);
+                if (cutWood != null) {
+                    harvestLeafNear(target);
+                    replantIfTreeGone(target, cutWood);
+                }
                 mine = null;
                 return Result.RUNNING;
             }
@@ -1415,7 +1853,7 @@ public final class BuilderController {
                 lastError = mine.failReason;
                 return Result.FAILED;
             }
-            rejected.add(mine.target.asLong());
+            rejected.add(target.asLong());
             mine = null;
             return Result.RUNNING;
         }
@@ -1426,11 +1864,11 @@ public final class BuilderController {
          */
         private Result nextArea(VillageRecord vil, long now) {
             int radius = ModConfig.surfaceSearchRadius;
-            boolean viaMine = Sources.minable(item) && ModConfig.mineEnabled && !surfaceOnly;
+            boolean viaMine = minable() && ModConfig.mineEnabled && !surfaceOnly;
             int maxHops = viaMine ? Math.min(ModConfig.surfaceMaxHops, 2) : ModConfig.surfaceMaxHops;
             while (hops < maxHops) {
                 int[] nx = SearchHops.next(vil.center.getX(), vil.center.getZ(), cx, cz, searched, 2 * radius, radius,
-                        ModConfig.villageRadius, ModConfig.surfaceMaxDistance);
+                        zoneRadius(vil), ModConfig.surfaceMaxDistance);
                 if (nx == null) {
                     break;
                 }
@@ -1451,6 +1889,11 @@ public final class BuilderController {
             }
             if (viaMine) {
                 return startMine(now);
+            }
+            if (TerrainPit.isTerrain(item) && pitOff) {
+                markInfeasible(item, "cascalheira ocupada e nada fora da vila");
+                lastError = "sem " + shortId(item) + " fora da vila agora";
+                return Result.FAILED;
             }
             markInfeasible(item, "nenhum recurso fora da vila");
             lastError = "nenhum recurso fora da zona da vila: " + shortId(item);
@@ -1481,11 +1924,13 @@ public final class BuilderController {
         // ---------------------------------------------------------------- lã
 
         private Result tickSheep(long now) {
+            VillageRecord vil = villageFor();
             if (sheep == null || !sheep.isAlive() || sheep.isSheared()) {
                 setState(BuilderState.SEARCHING_RESOURCE);
                 if (!centered) {
-                    cx = v.getBlockX();
-                    cz = v.getBlockZ();
+                    BlockPos remembered = recall(vil, item);
+                    cx = remembered != null ? remembered.getX() : v.getBlockX();
+                    cz = remembered != null ? remembered.getZ() : v.getBlockZ();
                     searched.add(new int[]{cx, cz});
                     centered = true;
                 }
@@ -1495,7 +1940,7 @@ public final class BuilderController {
                         new Box(cx - r, v.getY() - 40, cz - r, cx + r, v.getY() + 40, cz + r),
                         s -> s.isAlive() && !s.isSheared() && !s.isBaby() && s.getColor() == DyeColor.WHITE);
                 if (l.isEmpty()) {
-                    return nextArea(villageFor(), now);
+                    return nextArea(vil, now);
                 }
                 l.sort(Comparator.comparingDouble(s -> s.squaredDistanceTo(v)));
                 sheep = l.get(0);
@@ -1510,6 +1955,7 @@ public final class BuilderController {
             sheep.setSheared(true);
             receive(item, 1 + world.random.nextInt(3));
             v.swingHand(Hand.MAIN_HAND);
+            remember(vil, item, sheep.getBlockPos());
             sheep = null;
             return Result.RUNNING;
         }
@@ -1558,6 +2004,161 @@ public final class BuilderController {
                 return Result.FAILED;
             }
             return st == Walker.Status.ARRIVED ? Result.DONE : Result.RUNNING;
+        }
+    }
+
+    /**
+     * Caminho no padrão vanilla: converte o chão em dirt path (ou smooth sandstone, no deserto) célula por célula,
+     * usando a pá, ligando a porta da obra ao sino ou à rede de caminhos já existente.
+     */
+    final class PathTask extends Task {
+        int idx;
+        int converted;
+        boolean toolTried;
+        Walker walk;
+        BuilderState cur = BuilderState.TRAVELING_TO_BUILD_SITE;
+        long travelSince;
+
+        @Override
+        BuilderState state() {
+            return cur;
+        }
+
+        @Override
+        void start() {
+            goalText = "caminho da vila";
+            targetText = shortId(Registries.BLOCK.getId(PathBuild.state(project.style).getBlock()).toString());
+        }
+
+        @Override
+        Result tick() {
+            long now = world.getTime();
+            if (project == null || project.path.isEmpty()) {
+                return Result.DONE;
+            }
+            setState(cur);
+            while (idx < project.path.size() && (project.done.get(idx) || project.skipped.get(idx))) {
+                idx++;
+            }
+            if (idx >= project.path.size()) {
+                completeProject(now);
+                return Result.DONE;
+            }
+            BlockPos cell = project.path.get(idx);
+            if (!world.getChunkManager().isChunkLoaded(cell.getX() >> 4, cell.getZ() >> 4)) {
+                project.skipped.set(idx);
+                data.markDirty();
+                return Result.RUNNING;
+            }
+            BlockState ground = world.getBlockState(cell);
+            String style = project.style;
+            if (PathBuild.isPath(ground, style)) {
+                project.done.set(idx);
+                data.markDirty();
+                return Result.RUNNING;
+            }
+            if (!PathBuild.convertible(ground, style)) {
+                project.skipped.set(idx); // o jogo também ignora blocos que não sejam terra/areia
+                data.markDirty();
+                return Result.RUNNING;
+            }
+            // pá: necessária para fazer o caminho (como o jogador faz)
+            if (Tools.levels(v).getOrDefault(ToolFamily.SHOVEL, -1) < 0) {
+                if (!toolTried) {
+                    toolTried = true;
+                    List<Task> ts = buildPlan("minecraft:wooden_shovel", 1, true, now);
+                    if (ts != null) {
+                        pushFront(ts);
+                        return Result.RUNNING;
+                    }
+                }
+                lastError = "sem pá para fazer o caminho";
+                project.cooldownUntil = now + 2400;
+                releaseProject();
+                return Result.FAILED;
+            }
+            // material (só no deserto: smooth sandstone)
+            String item = PathBuild.item(style);
+            if (item != null && available(item) < 1) {
+                int missing = 0;
+                for (int i = idx; i < project.path.size(); i++) {
+                    if (!project.done.get(i) && !project.skipped.get(i)) {
+                        missing++;
+                    }
+                }
+                List<Task> ts = buildPlan(item, Math.min(32, Math.max(1, missing)), false, now);
+                if (ts == null) {
+                    lastError = "sem material para o caminho: " + shortId(item);
+                    project.cooldownUntil = now + 2400;
+                    releaseProject();
+                    return Result.FAILED;
+                }
+                pushFront(ts);
+                return Result.RUNNING;
+            }
+            double reach = ModConfig.buildReach;
+            if (v.getEyePos().squaredDistanceTo(Vec3d.ofCenter(cell)) > reach * reach) {
+                cur = BuilderState.TRAVELING_TO_BUILD_SITE;
+                targetText = "caminho";
+                if (walk == null) {
+                    walk = new Walker(surfacePoints(v.getBlockPos(), cell.up()), false);
+                    travelSince = now;
+                }
+                Walker.Status st = walk.tick(BuilderController.this, now, 2.0);
+                if (st != Walker.Status.RUNNING) {
+                    walk = null;
+                    if (st == Walker.Status.FAILED) {
+                        project.skipped.set(idx);
+                        data.markDirty();
+                    }
+                }
+                return Result.RUNNING;
+            }
+            walk = null;
+            nav.clear();
+            cur = BuilderState.PLACING_BLOCK;
+            // tira a vegetação de cima (grama alta, flores): o caminho precisa de ar acima
+            BlockPos above = cell.up();
+            BlockState up = world.getBlockState(above);
+            if (!up.isAir()) {
+                if (up.isReplaceable() && up.getFluidState().isEmpty()) {
+                    world.breakBlock(above, false, v);
+                } else {
+                    project.skipped.set(idx);
+                    data.markDirty();
+                    return Result.RUNNING;
+                }
+            }
+            equipShovel();
+            v.getLookControl().lookAt(Vec3d.ofCenter(cell));
+            world.setBlockState(cell, PathBuild.state(style), Block.NOTIFY_ALL);
+            if (item != null) {
+                consume(item, 1);
+            }
+            ItemStack hand = v.getMainHandStack();
+            if (hand.isDamageable()) {
+                hand.damage(1, v, EquipmentSlot.MAINHAND);
+                if (hand.isEmpty()) {
+                    v.equipStack(EquipmentSlot.MAINHAND, ItemStack.EMPTY);
+                    onToolBroken();
+                }
+            }
+            world.playSound(null, cell, PathBuild.state(style).getSoundGroup().getPlaceSound(),
+                    SoundCategory.BLOCKS, 0.8f, 0.9f);
+            v.swingHand(Hand.MAIN_HAND);
+            project.done.set(idx);
+            data.markDirty();
+            converted++;
+            progress();
+            idx++;
+            return Result.RUNNING;
+        }
+
+        private void equipShovel() {
+            int loc = Tools.findBest(v, ToolFamily.SHOVEL, 0);
+            if (loc != Integer.MIN_VALUE && loc != Tools.MAIN) {
+                Tools.equip(v, loc);
+            }
         }
     }
 

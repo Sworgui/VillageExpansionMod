@@ -25,7 +25,40 @@ Para outra versão, altere `gradle.properties` e `fabric.mod.json` e corrija o q
 - O texto acima da cabeça mostra estado/objetivo/alvo/erro (config `debug`).
 - Config: `config/villageexpansion.properties`.
 
+## Vila: casas, profissões e caminhos (v3)
+- **Casas de moradia e prédios de profissão**: a vila ganha um prédio com estação de trabalho (açougue, biblioteca,
+  ferreiro, pastor...) a cada duas moradias, usando os templates vanilla do estilo do bioma. O mod não vai pelo nome
+  do template: ele lê o conteúdo e classifica (cama = moradia, estação de trabalho = profissão), o que também funciona
+  com templates de mods. Fazendas e currais ficam de fora (pedem água e plantio). Desligue com `jobHouses=false`.
+- **Caminhos no padrão vanilla** (`pathsEnabled`): ao terminar uma obra, o construtor abre um caminho ligando a porta
+  dela ao sino (ou à rede de caminhos já feita). Em planície, savana, taiga e neve é *dirt path* feito com a pá, sem
+  material; no deserto é *smooth sandstone* (com material, como no jogo). O traçado segue o relevo (sobe no máximo
+  1 bloco por passo), desvia das casas e da água e deixa pequenas falhas de grama, como as ruas geradas pelo jogo.
+- **Obra incompleta não é obra pronta**: blocos deixados de lado por falta de material não concluem a casa. A obra
+  volta para a fila com 2 minutos de espera e é retomada (até 3 tentativas); a tag diz
+  "casa incompleta: faltam N blocos". Antes disso o construtor podia ficar com "nenhuma construção necessária"
+  tendo uma casa pela metade.
+- **Raio da vila**: as casas podem ser construídas até `maxVillageRadius` (80) do centro — a tag
+  "sem terreno livre dentro do raio da vila" era desse limite, antes ligado por engano ao raio de 48 da zona de
+  coleta. A zona onde nada é colhido (`villageRadius`, 48) cresce sozinha para cobrir as casas mais afastadas.
+- **Replantio**: ao derrubar uma árvore, o construtor quebra uma folha ao lado (que cairia sozinha) para pegar mudas
+  e planta uma muda da mesma madeira na base do tronco.
+- **Memória de recursos**: cada vila guarda o último lugar onde conseguiu cada recurso e começa a busca por lá
+  (inclusive o criadouro de ovelhas). A tag mostra "(último local)".
+
 ## Busca de recursos e mina (v2)
+**Terra, areia, cascalho e argila**: saem de uma **cascalheira** da vila (poço aberto de 7x7 e 2 camadas, fora da zona
+da vila) em vez de buracos de 1 bloco espalhados pelo terreno. O poço é raso de propósito: o villager entra e sai
+andando. Quando acaba, outro é aberto perto. Se o poço não tiver o bloco procurado (areia numa vila de planície),
+a busca normal de superfície assume.
+
+**Pedra e minérios na superfície** valem só em **afloramento** (parede de morro, com face lateral livre e espaço para
+ficar de pé ao lado). Sem isso o construtor mineraria o bloco de cima, depois o de baixo, e acabaria num poço de 1x1
+sem saída — era o que acontecia ao procurar cobblestone. Sem afloramento por perto, a pedra vem da **mina planejada**
+(com entrada na superfície). Há ainda uma trava geral: se durante uma coleta de superfície ele ficar 3 blocos abaixo
+do terreno em volta, ele para de cavar e vai para a mina; e se mesmo assim ficar preso num buraco, a recuperação o
+tira de lá.
+
 **Superfície** (`surfaceSearchRadius`, padrão 30):
 1. O construtor procura o recurso num raio de 30 blocos de onde está. Árvores, minérios e demais blocos dentro do
    raio `villageRadius` (padrão 48) do centro da vila são **ignorados** (ovelhas de criadouros da vila valem).

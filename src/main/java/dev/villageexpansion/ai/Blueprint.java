@@ -41,6 +41,11 @@ public final class Blueprint {
     }
 
     private static final Map<String, Blueprint> CACHE = new ConcurrentHashMap<>();
+    /** Blocos de estação de trabalho: marcam um prédio de profissão (ferreiro, biblioteca, açougue...). */
+    static final java.util.Set<Block> WORKSTATIONS = java.util.Set.of(Blocks.COMPOSTER, Blocks.SMOKER,
+            Blocks.BARREL, Blocks.BLAST_FURNACE, Blocks.SMITHING_TABLE, Blocks.GRINDSTONE, Blocks.FLETCHING_TABLE,
+            Blocks.CARTOGRAPHY_TABLE, Blocks.BREWING_STAND, Blocks.CAULDRON, Blocks.LECTERN, Blocks.LOOM,
+            Blocks.STONECUTTER);
     private static final List<String> COLORS = List.of("white", "orange", "magenta", "light_blue", "yellow", "lime",
             "pink", "gray", "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black");
 
@@ -50,6 +55,10 @@ public final class Blueprint {
     public final int sizeY;
     public final int sizeZ;
     public final int beds;
+    /** O template tem estação de trabalho (casa de profissão) e não só camas. */
+    public final boolean jobSite;
+    /** Posição relativa da metade de baixo da porta mais baixa (para ligar o caminho), ou null. */
+    public final BlockPos doorRel;
     private final int[] parent;
     private final int[] dependent;
 
@@ -66,6 +75,21 @@ public final class Blueprint {
             }
         }
         this.beds = b;
+        boolean job = false;
+        BlockPos door = null;
+        for (Entry e : entries) {
+            if (WORKSTATIONS.contains(e.state().getBlock())) {
+                job = true;
+            }
+            boolean lowerDoor = e.state().getBlock() instanceof net.minecraft.block.DoorBlock
+                    && e.state().contains(Properties.DOUBLE_BLOCK_HALF)
+                    && e.state().get(Properties.DOUBLE_BLOCK_HALF) == DoubleBlockHalf.LOWER;
+            if (lowerDoor && (door == null || e.rel().getY() < door.getY())) {
+                door = e.rel();
+            }
+        }
+        this.jobSite = job;
+        this.doorRel = door;
         int n = entries.size();
         this.parent = new int[n];
         this.dependent = new int[n];

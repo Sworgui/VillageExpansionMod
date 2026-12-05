@@ -17,6 +17,22 @@
 | §12 Persistência | `world/BuilderSavedData` |
 | §13 Debug | `BuilderController.label/updateLabel`, `ModConfig.verbose` |
 
+## Vila v3: profissões, caminhos, cascalheira
+| Peça | Onde |
+|---|---|
+| Traçado de caminhos (A* puro) | `core/PathGrid` (testado) |
+| Geometria da cascalheira | `core/PitPlan` (testado) |
+| Bloco/estilo do caminho, rota, rede | `ai/PathBuild` |
+| Execução do caminho (pá, vegetação, material) | `BuilderController.PathTask` |
+| Cascalheira (local, células, progresso) | `ai/TerrainPit`, `VillageRecord.pit/pitDone` |
+| Classificação moradia × profissão | `ai/Blueprint.jobSite/doorRel`, `ai/HouseTemplates.pick(..., job)` |
+| Fila de obras (casa → caminho → profissão → sino) | `BuilderController.queueNewWork/queuePath/needsJobSite` |
+| Retomada de obra incompleta | `BuilderController.completeProject`, `Project.retries` |
+| Zona de coleta que cresce com a vila | `BuilderController.zoneRadius` |
+| Memória do último local de cada recurso | `VillageRecord.lastResource`, `recall/remember` |
+| Replantio e colheita de folhas | `BuilderController.harvestLeafNear/replantIfTreeGone` |
+| Afloramento (não cavar para baixo) e desenterro | `ai/ResourceFinder.outcrop`, `BuilderController.buried/unstick` |
+
 ## Mina e busca em saltos
 | Peça | Onde |
 |---|---|

@@ -51,6 +51,10 @@ public final class ModConfig {
     public static int mineMaxCorridors = 56;
     /** Se o caminho dentro da mina travar, teletransporta o construtor até o próximo ponto da rota. */
     public static boolean mineTeleportFallback = true;
+    /** Caminhos (dirt path / smooth sandstone) ligando as obras ao sino. */
+    public static boolean pathsEnabled = true;
+    /** Construir também prédios de profissão (açougue, biblioteca, ferreiro...). */
+    public static boolean jobHouses = true;
 
     public static void load() {
         Path file = FabricLoader.getInstance().getConfigDir().resolve("villageexpansion.properties");
@@ -87,6 +91,8 @@ public final class ModConfig {
         mineRampRun = clamp(num(p, "mineRampRun", mineRampRun), 8, 48);
         mineMaxCorridors = clamp(num(p, "mineMaxCorridors", mineMaxCorridors), 2, 400);
         mineTeleportFallback = bool(p, "mineTeleportFallback", mineTeleportFallback);
+        pathsEnabled = bool(p, "pathsEnabled", pathsEnabled);
+        jobHouses = bool(p, "jobHouses", jobHouses);
         save(file);
     }
 
@@ -117,6 +123,8 @@ public final class ModConfig {
         p.setProperty("mineRampRun", String.valueOf(mineRampRun));
         p.setProperty("mineMaxCorridors", String.valueOf(mineMaxCorridors));
         p.setProperty("mineTeleportFallback", String.valueOf(mineTeleportFallback));
+        p.setProperty("pathsEnabled", String.valueOf(pathsEnabled));
+        p.setProperty("jobHouses", String.valueOf(jobHouses));
         try (Writer w = Files.newBufferedWriter(file)) {
             p.store(w, "Village Expansion");
         } catch (IOException e) {

@@ -11,7 +11,7 @@ import net.minecraft.util.math.BlockPos;
  * de materiais sem perder etapas já concluídas.
  */
 public final class Project {
-    public enum Kind { HOUSE, BELL }
+    public enum Kind { HOUSE, BELL, JOB, PATH }
 
     public enum Status { PLANNED, BUILDING, COMPLETED, ABANDONED }
 
@@ -36,6 +36,12 @@ public final class Project {
     public long completedAt;
     /** Madeira escolhida pelo construtor por falta da madeira do bioma: não migrar de volta. */
     public boolean woodLocked;
+    /** Quantas vezes a obra foi retomada por falta de material (evita "casa pronta" com blocos faltando). */
+    public int retries;
+    /** Já foi tentado um caminho ligando esta obra à vila (dá certo ou não, não se tenta de novo). */
+    public boolean pathDone;
+    /** Células do caminho (projetos PATH), em ordem; o BitSet done indexa esta lista. */
+    public final java.util.List<BlockPos> path = new java.util.ArrayList<>();
     public final BitSet done = new BitSet();
     public final BitSet skipped = new BitSet();
 
@@ -86,6 +92,15 @@ public final class Project {
         n.putString("style", style);
         n.putString("wood", wood == null ? "" : wood);
         n.putBoolean("woodLocked", woodLocked);
+        n.putInt("retries", retries);
+        n.putBoolean("pathDone", pathDone);
+        if (!path.isEmpty()) {
+            long[] cells = new long[path.size()];
+            for (int i = 0; i < cells.length; i++) {
+                cells[i] = path.get(i).asLong();
+            }
+            n.putLongArray("path", cells);
+        }
         n.putInt("sx", sizeX);
         n.putInt("sy", sizeY);
         n.putInt("sz", sizeZ);
@@ -118,6 +133,11 @@ public final class Project {
         String w = n.getString("wood");
         p.wood = w.isEmpty() ? null : w;
         p.woodLocked = n.getBoolean("woodLocked");
+        p.retries = n.getInt("retries");
+        p.pathDone = n.getBoolean("pathDone");
+        for (long c : n.getLongArray("path")) {
+            p.path.add(BlockPos.fromLong(c));
+        }
         p.sizeX = Math.max(1, n.getInt("sx"));
         p.sizeY = Math.max(1, n.getInt("sy"));
         p.sizeZ = Math.max(1, n.getInt("sz"));
