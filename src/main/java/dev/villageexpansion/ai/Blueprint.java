@@ -4,6 +4,7 @@ import dev.villageexpansion.core.BiomePalette;
 import dev.villageexpansion.world.Project;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -29,6 +30,7 @@ import net.minecraft.structure.StructureTemplate;
 import net.minecraft.util.BlockRotation;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Direction;
 
 /**
  * Lista ordenada (y, x, z) de blocos a colocar, lida de um template de estrutura (vanilla ou de mod).
@@ -48,6 +50,8 @@ public final class Blueprint {
     public final int sizeY;
     public final int sizeZ;
     public final int beds;
+    private final int[] parent;
+    private final int[] dependent;
 
     private Blueprint(String templateId, List<Entry> entries, int sx, int sy, int sz) {
         this.templateId = templateId;
@@ -62,6 +66,45 @@ public final class Blueprint {
             }
         }
         this.beds = b;
+        int n = entries.size();
+        this.parent = new int[n];
+        this.dependent = new int[n];
+        java.util.Arrays.fill(parent, -1);
+        java.util.Arrays.fill(dependent, -1);
+        Map<Long, Integer> byPos = new HashMap<>();
+        for (int i = 0; i < n; i++) {
+            byPos.put(entries.get(i).rel().asLong(), i);
+        }
+        for (int i = 0; i < n; i++) {
+            BlockState st = entries.get(i).state();
+            BlockPos rel = entries.get(i).rel();
+            if (st.contains(Properties.DOUBLE_BLOCK_HALF) && st.get(Properties.DOUBLE_BLOCK_HALF) == DoubleBlockHalf.UPPER) {
+                Integer lo = byPos.get(rel.down().asLong());
+                if (lo != null && entries.get(lo).state().contains(Properties.DOUBLE_BLOCK_HALF)
+                        && entries.get(lo).state().get(Properties.DOUBLE_BLOCK_HALF) == DoubleBlockHalf.LOWER) {
+                    parent[i] = lo;
+                    dependent[lo] = i;
+                }
+            } else if (st.contains(Properties.BED_PART) && st.get(Properties.BED_PART) == BedPart.HEAD
+                    && st.contains(Properties.HORIZONTAL_FACING)) {
+                Direction f = st.get(Properties.HORIZONTAL_FACING);
+                Integer foot = byPos.get(rel.offset(f.getOpposite()).asLong());
+                if (foot != null) {
+                    parent[i] = foot;
+                    dependent[foot] = i;
+                }
+            }
+        }
+    }
+
+    /** Índice do bloco "principal" (metade de baixo da porta, pé da cama) ou -1. */
+    public int parentOf(int i) {
+        return parent[i];
+    }
+
+    /** Índice da metade dependente (metade de cima da porta, cabeceira) ou -1. */
+    public int dependentOf(int i) {
+        return dependent[i];
     }
 
     public int size() {

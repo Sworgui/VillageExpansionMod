@@ -57,7 +57,11 @@ final class ResourceFinder {
             int tries = 0;
             while (!cands.isEmpty() && tries < pathBudget) {
                 BlockPos c = cands.remove(0);
-                if (rejected.contains(c.asLong()) || !blocks.contains(w.getBlockState(c).getBlock()) || !available.test(c)) {
+                if (rejected.contains(c.asLong()) || !blocks.contains(w.getBlockState(c).getBlock())) {
+                    continue;
+                }
+                if (!available.test(c)) {
+                    rejected.add(c.asLong()); // reservado por outro, ou não é recurso natural (casa/obra)
                     continue;
                 }
                 tries++;

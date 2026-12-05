@@ -23,6 +23,7 @@ import java.util.Deque;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -43,6 +44,7 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.registry.Registries;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.sound.SoundCategory;
+import net.minecraft.text.MutableText;
 import net.minecraft.text.Text;
 import net.minecraft.util.DyeColor;
 import net.minecraft.util.Hand;
@@ -51,6 +53,7 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.Heightmap;
 import net.minecraft.world.poi.PointOfInterestStorage;
 import net.minecraft.world.poi.PointOfInterestTypes;
 
@@ -103,6 +106,9 @@ public final class BuilderController {
     private boolean elevated;
     private final Map<String, Long> infeasibleUntil = new HashMap<>();
     private final Map<String, Integer> infeasibleCount = new HashMap<>();
+    private int gateUnavail;
+    private Set<Block> nearbyCache;
+    private long nearbyAt = -100000;
     private Set<Station> stationCache;
     private long stationScanAt = -1000;
     private Set<String> professionCache;
@@ -123,8 +129,8 @@ public final class BuilderController {
     // ------------------------------------------------------------------ utilitários públicos
 
     public String describe() {
-        return v.getUuid().toString().substring(0, 8) + " [" + state + "] " + label()
-                + (project != null ? " | projeto " + project.kind + " " + project.done.cardinality() + "/"
+        return v.getUuid().toString().substring(0, 8) + " [" + state + "] " + label().getString()
+                + (project != null ? " | projeto " + project.kind + " " + project.templateId + " " + project.done.cardinality() + "/"
                 + (bp != null ? bp.size() : "?") : "");
     }
 
@@ -731,16 +737,104 @@ public final class BuilderController {
         return best;
     }
 
+    /** Quais blocos existem por perto (amostragem grossa, cache de 1 min): prefere materiais do local. */
+    private Set<Block> nearbyBlocks(long now) {
+        if (nearbyCache == null || now - nearbyAt > 1200) {
+            Set<Block> set = new HashSet<>();
+            BlockPos c = v.getBlockPos();
+            int bottom = world.getBottomY();
+            for (int dx = -32; dx <= 32; dx += 4) {
+                for (int dz = -32; dz <= 32; dz += 4) {
+                    int x = c.getX() + dx;
+                    int z = c.getZ() + dz;
+                    if (!world.getChunkManager().isChunkLoaded(x >> 4, z >> 4)) {
+                        continue;
+                    }
+                    int surface = world.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, x, z) - 1;
+                    for (int y = Math.max(bottom, surface - 8); y <= surface + 14; y++) {
+                        set.add(world.getBlockState(new BlockPos(x, y, z)).getBlock());
+                    }
+                }
+            }
+            nearbyCache = set;
+            nearbyAt = now;
+        }
+        return nearbyCache;
+    }
+
+    private boolean sourceNearby(String item, long now) {
+        if (Sources.WOOL.equals(item)) {
+            return true;
+        }
+        Set<Block> set = nearbyBlocks(now);
+        for (Block b : Sources.blocks(item)) {
+            if (set.contains(b)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Portão de materiais: a obra só começa com TUDO em mãos (nada de paredes soltas ou tábuas flutuando).
+     * Devolve um item que falta e pode ser adquirido; itens sem solução repetida são ignorados
+     * (junto com suas metades dependentes); itens em espera aumentam gateUnavail.
+     */
+    private String gateShortage(long now) {
+        Map<String, Integer> need = new LinkedHashMap<>();
+        for (int i = 0; i < bp.size(); i++) {
+            if (project.done.get(i) || project.skipped.get(i)) {
+                continue;
+            }
+            String it = bp.entries.get(i).item();
+            if (it != null) {
+                need.merge(it, 1, Integer::sum);
+            }
+        }
+        gateUnavail = 0;
+        String lack = null;
+        for (Map.Entry<String, Integer> e : need.entrySet()) {
+            String item = e.getKey();
+            if (available(item) >= e.getValue()) {
+                continue;
+            }
+            if (infeasibleCount.getOrDefault(item, 0) >= 3) {
+                skipItem(item);
+            } else if (isInfeasible(item, now)) {
+                gateUnavail++;
+            } else if (lack == null) {
+                lack = item;
+            }
+        }
+        return lack;
+    }
+
+    private void skipItem(String item) {
+        for (int i = 0; i < bp.size(); i++) {
+            if (!project.done.get(i) && !project.skipped.get(i) && item.equals(bp.entries.get(i).item())) {
+                project.skipped.set(i);
+                int d = bp.dependentOf(i);
+                if (d >= 0) {
+                    project.skipped.set(d);
+                }
+            }
+        }
+        lastError = "material indisponível, blocos ignorados: " + item;
+        data.markDirty();
+    }
+
     private void planAcquire(String item, long now) {
         lastPlanItem = item;
         int need = bp.remainingNeed(project, item);
-        int batch = Math.max(1, Math.min(64, need - stockCount(item)));
-        WorldOracle oracle = new WorldOracle(BuilderManager.INDEX, project.wood, stationsNearby(now), professionsNearby(now));
+        int batch = Math.max(1, Math.min(64, need - available(item)));
+        WorldOracle oracle = new WorldOracle(BuilderManager.INDEX, project.wood, stationsNearby(now),
+                professionsNearby(now), it -> isInfeasible(it, now), it -> sourceNearby(it, now));
         Map<String, Integer> inv = invView();
         Map<ToolFamily, Integer> lv = new HashMap<>(Tools.levels(v));
         Plan plan = RecipePlanner.plan(oracle, item, batch, inv, lv, null);
-        if (!plan.ok()) {
-            markInfeasible(item, plan.reason());
+        if (!plan.ok() || plan.steps().isEmpty()) {
+            // sem plano (ou plano vazio com material ainda faltando): marca e evita laço de replanejamento
+            markInfeasible(item, plan.ok() ? "plano vazio" : plan.reason());
             tasks.add(new PlaceTask());
             return;
         }
@@ -966,7 +1060,8 @@ public final class BuilderController {
                     BlockPos origin = lastFound != null ? lastFound : v.getBlockPos();
                     Set<Block> blocks = new HashSet<>(Sources.blocks(item));
                     finder = new ResourceFinder(world, blocks, origin, ModConfig.searchRadius, rejected,
-                            p -> !BuilderManager.leases(world).isHeldByOther(Long.toString(p.asLong()), rec.id, now));
+                            p -> !BuilderManager.leases(world).isHeldByOther(Long.toString(p.asLong()), rec.id, now)
+                                    && Natural.isNatural(world, p, world.getBlockState(p), data.projects()));
                 }
                 ResourceFinder.Found f = finder.tick(v, ModConfig.scanColumnsPerTick, 2);
                 if (f != null) {
@@ -1259,6 +1354,7 @@ public final class BuilderController {
         int deferred;
         int unavail;
         boolean force;
+        boolean gated;
         String firstLack;
         long nextPlaceAt;
         MineSession clearing;
@@ -1298,6 +1394,22 @@ public final class BuilderController {
             }
             long now = world.getTime();
             setState(cur);
+            if (!gated) {
+                String lack = gateShortage(now);
+                if (lack != null) {
+                    lackItem = lack;
+                    unavailable = 0;
+                    afterPlace(now);
+                    return Result.DONE;
+                }
+                if (gateUnavail > 0) {
+                    lackItem = null;
+                    unavailable = gateUnavail;
+                    afterPlace(now);
+                    return Result.DONE;
+                }
+                gated = true;
+            }
             if (clearing != null) {
                 cur = BuilderState.GATHERING_RESOURCE;
                 MineSession.Result r = clearing.tick();
@@ -1341,6 +1453,18 @@ public final class BuilderController {
                 if (project.done.get(idx) || project.skipped.get(idx)) {
                     idx++;
                     continue;
+                }
+                int par = bp.parentOf(idx);
+                if (par >= 0) {
+                    // metade de cima da porta / cabeceira da cama: nunca sozinha
+                    if (project.skipped.get(par)) {
+                        project.skipped.set(idx);
+                        data.markDirty();
+                    }
+                    if (!project.done.get(par) || project.skipped.get(idx)) {
+                        idx++;
+                        continue;
+                    }
                 }
                 BlockPos pos = project.origin.add(e.rel());
                 BlockState want = e.state();
@@ -1435,6 +1559,15 @@ public final class BuilderController {
                 if (item != null) {
                     consume(item, 1);
                 }
+                int dep = bp.dependentOf(idx);
+                if (dep >= 0) {
+                    Blueprint.Entry de = bp.entries.get(dep);
+                    BlockPos dp = project.origin.add(de.rel());
+                    if (world.getBlockState(dp) != de.state()) {
+                        world.setBlockState(dp, de.state(), Block.NOTIFY_ALL);
+                    }
+                    project.done.set(dep);
+                }
                 world.playSound(null, pos, want.getSoundGroup().getPlaceSound(), SoundCategory.BLOCKS, 1.0f, 0.8f);
                 v.swingHand(Hand.MAIN_HAND);
                 project.done.set(idx);
@@ -1484,59 +1617,103 @@ public final class BuilderController {
 
     // ------------------------------------------------------------------ debug
 
+    /** Mantém o id completo (namespace:caminho); o rótulo o converte no nome traduzido do item/bloco. */
     private static String shortId(String id) {
-        return id != null && id.startsWith("minecraft:") ? id.substring(10) : String.valueOf(id);
+        return String.valueOf(id);
     }
 
-    private String label() {
-        String s;
+    private Text label() {
+        String pre;
+        String detail = "";
         switch (state) {
             case IDLE:
-                s = "Aguardando: " + waitReason;
+                pre = "Aguardando: ";
+                detail = waitReason;
                 break;
             case PLANNING:
-                s = "Planejando: " + goalText;
+                pre = "Planejando: ";
+                detail = goalText;
                 break;
             case CHECKING_MATERIALS:
-                s = "Verificando materiais";
+                pre = "Verificando materiais";
                 break;
             case SEARCHING_RESOURCE:
-                s = "Procurando: " + targetText;
+                pre = "Procurando: ";
+                detail = targetText;
                 break;
             case TRAVELING_TO_RESOURCE:
-                s = "Indo ao recurso: " + targetText;
+                pre = "Indo ao recurso: ";
+                detail = targetText;
                 break;
             case GATHERING_RESOURCE:
-                s = "Coletando: " + targetText;
+                pre = "Coletando: ";
+                detail = targetText;
                 break;
             case RETURNING_TO_BASE:
-                s = "Voltando à obra";
+                pre = "Voltando à obra";
                 break;
             case CHECKING_TOOL:
-                s = "Equipando: " + targetText;
+                pre = "Equipando: ";
+                detail = targetText;
                 break;
             case CRAFTING:
-                s = "Fabricando: " + goalText;
+                pre = "Fabricando: ";
+                detail = goalText;
                 break;
             case USING_WORKSTATION:
-                s = "Usando: " + targetText;
+                pre = "Usando: ";
+                detail = targetText;
                 break;
             case TRAVELING_TO_VILLAGER:
-                s = "Indo ao villager: " + targetText;
+                pre = "Indo ao villager: ";
+                detail = targetText;
                 break;
             case TRAVELING_TO_BUILD_SITE:
-                s = "Indo à obra";
+                pre = "Indo à obra";
                 break;
             case PLACING_BLOCK:
-                s = "Construindo: " + targetText;
+                pre = "Construindo: ";
+                detail = targetText;
                 break;
             case RECOVERING:
-                s = "Recuperando: " + lastError;
+                pre = "Recuperando: ";
+                detail = lastError;
                 break;
             default:
-                s = "Concluído";
+                pre = "Concluído";
         }
-        return s.length() > 70 ? s.substring(0, 70) : s;
+        return Text.literal(pre).append(pretty(detail));
+    }
+
+    /** Troca cada id "namespace:caminho" do texto pelo nome traduzido do item ou bloco. */
+    private static Text pretty(String s) {
+        MutableText out = Text.empty();
+        if (s == null || s.isEmpty()) {
+            return out;
+        }
+        String[] parts = s.split(" ");
+        for (int i = 0; i < parts.length; i++) {
+            if (i > 0) {
+                out.append(Text.literal(" "));
+            }
+            out.append(nameOf(parts[i]));
+        }
+        return out;
+    }
+
+    private static Text nameOf(String token) {
+        if (token.indexOf(':') > 0) {
+            Identifier id = Identifier.tryParse(token);
+            if (id != null) {
+                if (Registries.ITEM.containsId(id)) {
+                    return Registries.ITEM.get(id).getName();
+                }
+                if (Registries.BLOCK.containsId(id)) {
+                    return Registries.BLOCK.get(id).getName();
+                }
+            }
+        }
+        return Text.literal(token);
     }
 
     private void updateLabel(long now) {
@@ -1548,10 +1725,11 @@ public final class BuilderController {
             return;
         }
         lastLabelTick = now;
-        String text = label();
-        if (!text.equals(lastLabel)) {
-            lastLabel = text;
-            v.setCustomName(Text.literal(text));
+        Text text = label();
+        String key = text.getString();
+        if (!key.equals(lastLabel)) {
+            lastLabel = key;
+            v.setCustomName(text);
             v.setCustomNameVisible(true);
             labelOn = true;
         }

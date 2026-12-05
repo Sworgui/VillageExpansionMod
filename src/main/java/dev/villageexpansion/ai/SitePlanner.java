@@ -3,6 +3,8 @@ package dev.villageexpansion.ai;
 import dev.villageexpansion.world.Project;
 import java.util.Collection;
 import net.minecraft.block.BlockState;
+import net.minecraft.block.Blocks;
+import net.minecraft.registry.tag.BlockTags;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Direction;
@@ -39,6 +41,32 @@ final class SitePlanner {
         return top - 1;
     }
 
+    /**
+     * O volume da obra (com 1 bloco de margem) só pode conter ar, vegetação, árvores, terra, pedra, areia ou neve.
+     * Qualquer outra coisa (tábuas, pedregulho, vidro, portas, cercas...) indica uma construção existente.
+     */
+    private static boolean clear(ServerWorld w, int ox, int oz, int sx, int sz, int groundY, int sizeY) {
+        int top = Math.min(sizeY, 12);
+        for (int x = ox - 1; x <= ox + sx; x++) {
+            for (int z = oz - 1; z <= oz + sz; z++) {
+                if (!loaded(w, x, z)) {
+                    return false;
+                }
+                for (int y = groundY + 1; y <= groundY + top; y++) {
+                    BlockState s = w.getBlockState(new BlockPos(x, y, z));
+                    if (s.isAir() || s.isReplaceable() || s.isIn(BlockTags.LEAVES) || s.isIn(BlockTags.LOGS)
+                            || s.isIn(BlockTags.DIRT) || s.isIn(BlockTags.BASE_STONE_OVERWORLD)
+                            || s.isIn(BlockTags.SAND) || s.isIn(BlockTags.SNOW)
+                            || s.isOf(Blocks.GRAVEL) || s.isOf(Blocks.CLAY)) {
+                        continue;
+                    }
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
     /** Origem (canto mínimo) do projeto se o terreno servir; null caso contrário. */
     static BlockPos evaluate(ServerWorld w, BlockPos center, Blueprint bp, Collection<Project> existing) {
         int sx = bp.sizeX;
@@ -60,6 +88,9 @@ final class SitePlanner {
             }
         }
         if (max - min > 2) {
+            return null;
+        }
+        if (!clear(w, ox, oz, sx, sz, min, bp.sizeY)) {
             return null;
         }
         BlockPos origin = new BlockPos(ox, min, oz);

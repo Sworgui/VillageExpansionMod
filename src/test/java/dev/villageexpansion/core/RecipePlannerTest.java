@@ -217,4 +217,32 @@ class RecipePlannerTest {
         assertTrue(p.ok(), p.reason());
         assertEquals("GATHER:minecraft:spruce_log", names(p).get(0));
     }
+
+    @Test
+    void blockedAlternativeIsNeverChosen_sandInsteadOfRedSand() {
+        // red_sand vem antes de sand na ordem alfabética: sem rank/bloqueio ele seria escolhido
+        PlannerFixture f = new PlannerFixture();
+        f.add(new RecipeDef("glass", "minecraft:glass", 1,
+                List.of(new Need(List.of("minecraft:red_sand", "minecraft:sand"), 1)), Station.NONE, true));
+        f.gatherable.put("minecraft:sand", GatherInfo.block(ToolFamily.SHOVEL, 0, false));
+        // red_sand NÃO é coletável aqui (equivale a um item marcado como sem recurso acessível)
+        Plan p = f.plan("minecraft:glass", 1, Map.of(), Map.of());
+        assertTrue(p.ok(), p.reason());
+        assertEquals("GATHER:minecraft:sand", names(p).get(0));
+        assertFalse(names(p).stream().anyMatch(s -> s.contains("red_sand")));
+    }
+
+    @Test
+    void localMaterialRankDecidesBetweenGatherableAlternatives() {
+        PlannerFixture f = new PlannerFixture() {
+            @Override public int rank(String item) { return item.equals("minecraft:sand") ? 1 : 7; }
+        };
+        f.add(new RecipeDef("glass", "minecraft:glass", 1,
+                List.of(new Need(List.of("minecraft:red_sand", "minecraft:sand"), 1)), Station.NONE, true));
+        f.gatherable.put("minecraft:sand", GatherInfo.block(ToolFamily.SHOVEL, 0, false));
+        f.gatherable.put("minecraft:red_sand", GatherInfo.block(ToolFamily.SHOVEL, 0, false));
+        Plan p = f.plan("minecraft:glass", 1, Map.of(), Map.of());
+        assertTrue(p.ok(), p.reason());
+        assertEquals("GATHER:minecraft:sand", names(p).get(0));
+    }
 }

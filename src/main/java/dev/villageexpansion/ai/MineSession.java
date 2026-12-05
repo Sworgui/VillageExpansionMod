@@ -72,11 +72,28 @@ final class MineSession {
         }
         Vec3d eye = v.getEyePos();
         BlockPos cur = target;
-        BlockPos blocker = Stand.blocker(w, v, eye, target);
-        if (blocker != null && w.getBlockState(blocker).getHardness(w, blocker) >= 0) {
-            cur = blocker;
-        }
         double reach = ModConfig.mineReach;
+        BlockPos blocker = Stand.blocker(w, v, eye, target);
+        if (blocker != null && eye.squaredDistanceTo(Vec3d.ofCenter(blocker)) <= reach * reach) {
+            BlockState bs = w.getBlockState(blocker);
+            if (Natural.diggable(bs) && bs.getHardness(w, blocker) >= 0) {
+                cur = blocker;
+            } else if (eye.squaredDistanceTo(Vec3d.ofCenter(target)) <= reach * reach) {
+                // há uma construção entre o villager e o alvo: não a derruba, tenta outro lado
+                if (stand != null) {
+                    badStands.add(stand.asLong());
+                }
+                badStands.add(v.getBlockPos().asLong());
+                stand = null;
+                approachFails++;
+                if (approachFails >= 3) {
+                    failReason = "caminho bloqueado por construção";
+                    cleanup();
+                    return Result.FAILED;
+                }
+                return approach(target, now);
+            }
+        }
         if (eye.squaredDistanceTo(Vec3d.ofCenter(cur)) > reach * reach) {
             return approach(cur, now);
         }

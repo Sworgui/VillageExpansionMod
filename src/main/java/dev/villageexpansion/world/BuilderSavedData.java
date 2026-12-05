@@ -48,6 +48,10 @@ public final class BuilderSavedData extends PersistentState {
         markDirty();
     }
 
+    public Collection<Project> projects() {
+        return projects.values();
+    }
+
     public List<Project> projectsOf(UUID villageId) {
         List<Project> out = new ArrayList<>();
         for (Project p : projects.values()) {

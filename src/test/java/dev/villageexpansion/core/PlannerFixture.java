@@ -9,7 +9,7 @@ import java.util.Optional;
 import java.util.Set;
 
 /** Mundo falso para testar o planejador sem o Minecraft. */
-final class PlannerFixture implements RecipePlanner.Oracle {
+class PlannerFixture implements RecipePlanner.Oracle {
     final Map<String, List<RecipeDef>> recipes = new HashMap<>();
     final Map<String, GatherInfo> gatherable = new HashMap<>();
     final Set<Station> stationsNearby = new HashSet<>();

@@ -62,7 +62,7 @@ public final class Sources {
                 add(m, Registries.ITEM.getId(b.asItem()).toString(), b);
             }
         }
-        fixed(m, "cobblestone", "stone", "cobblestone");
+        fixed(m, "cobblestone", "stone");
         fixed(m, "cobbled_deepslate", "deepslate", "cobbled_deepslate");
         fixed(m, "dirt", "dirt", "grass_block", "podzol", "mycelium");
         fixed(m, "sand", "sand");

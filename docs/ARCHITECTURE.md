@@ -23,3 +23,16 @@ vanilla faz o pathfinding). Com a memória sempre presente, as tarefas vanilla d
 `WALK_TARGET` ausente) não disputam o movimento. O construtor **cede** ao Brain em `REST`, `PANIC`, `HIDE`,
 `PRE_RAID`, `RAID`, `MEET`, dormindo ou negociando. `JOB_SITE`/`POTENTIAL_JOB_SITE` são esquecidos a cada tick e
 a experiência é mantida ≥ 1, então ele não troca nem perde a profissão.
+
+## Recursos naturais e obra (regras)
+- **Só recursos naturais** (`ai/Natural`): tronco só conta se ligado a folhas naturais (árvore) ou a um conjunto grande
+  de troncos; arenito só se houver areia por cima (o de casas de deserto não); nada dentro da área de projetos do mod.
+  `cobblestone` NÃO é fonte (só `stone` natural). Paredes de construções nunca são escavadas para alcançar um recurso.
+- **Terreno livre** (`SitePlanner.clear`): o volume da casa (+1 de margem) só pode ter ar, vegetação, árvores, terra,
+  pedra, areia ou neve; qualquer outra coisa é tratada como construção existente e o local é descartado.
+- **Materiais primeiro** (`BuilderController.gateShortage`): a obra só começa com todos os materiais em mãos.
+  Itens sem solução 3 vezes são ignorados junto com suas metades dependentes.
+- **Porta e cama são uma unidade** (`Blueprint.parentOf/dependentOf`): a metade de cima/cabeceira é colocada no mesmo
+  instante que a principal e nunca sozinha.
+- **Planejador não repete item falho**: itens marcados sem recurso acessível saem das opções do planejador e os
+  materiais disponíveis na região são preferidos (`WorldOracle.rank`).
