@@ -24,8 +24,22 @@ jobs:
         with:
           gradle-version: 8.10.2
 
+      - name: Conferir símbolos (import, retorno, nº de argumentos)
+        run: python3 tools/check_symbols.py .
+
       - name: Clean, test e build
-        run: gradle clean test build --no-daemon --stacktrace
+        id: build
+        run: |
+          set -o pipefail
+          gradle clean test build --no-daemon 2>&1 | tee /tmp/build.log
+
+      - name: Resumo dos erros de compilação
+        if: failure()
+        run: |
+          echo "### Erros" >> "$GITHUB_STEP_SUMMARY"
+          grep -n "error:" /tmp/build.log | head -40 | sed 's/^/    /' >> "$GITHUB_STEP_SUMMARY" || true
+          echo "--- erros ---"
+          grep -A2 "error:" /tmp/build.log | head -60 || true
 
       - name: Enviar o .jar
         uses: actions/upload-artifact@v4

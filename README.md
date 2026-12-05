@@ -254,5 +254,10 @@ de fora de propósito — com o motivo.
   falhar, ele descarta aquele espaço e procura outro (até 8 tentativas); e se a estação desaparecer durante o
   trabalho, ele arruma outra em vez de travar.
 
+## Verificar antes de compilar
+`python3 tools/check_symbols.py .` acha import faltando, tipo de retorno e número de argumentos errados nas
+chamadas do próprio mod — os erros que o javac sem os jars do Minecraft não mostra. `docs/TESTING.md` explica o
+que ele pega e o que só o build pega.
+
 ## Estrutura
 Ver `docs/ARCHITECTURE.md` (spec → código) e `docs/TESTING.md` (o que foi e o que não foi verificado).

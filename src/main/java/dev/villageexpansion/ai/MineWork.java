@@ -300,10 +300,16 @@ final class MineWork {
         BlockState fs = w.getBlockState(floor);
         if (!fs.isSideSolidFullSquare(w, floor, Direction.UP)) {
             if (!w.getFluidState(floor).isEmpty()) {
-                signs = MineHazards.prepare(c, floor);
+                MineHazards.Prep prep = MineHazards.prepare(c, floor);
+                if (!prep.signs().isEmpty()) {
+                    List<MineHazards.Sign> all = new ArrayList<>(signs);
+                    all.addAll(prep.signs());
+                    signs = all;
+                }
             }
-            c.consume("minecraft:cobblestone", 1);
-            w.setBlockState(floor, Blocks.COBBLESTONE.getDefaultState());
+            if (c.consume("minecraft:cobblestone", 1)) {
+                w.setBlockState(floor, Blocks.COBBLESTONE.getDefaultState());
+            }
         }
         boolean allFeatures = finishShell(col) & placeFeatures(col);
         if (segIdx == 0 && col >= 1) {

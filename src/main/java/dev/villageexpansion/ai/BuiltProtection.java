@@ -65,7 +65,7 @@ final class BuiltProtection {
                 || s.isOf(Blocks.CRAFTING_TABLE) || s.isOf(Blocks.FURNACE) || s.isOf(Blocks.BLAST_FURNACE)
                 || s.isOf(Blocks.SMOKER) || s.isOf(Blocks.LADDER) || s.isOf(Blocks.BOOKSHELF)
                 || s.isOf(Blocks.BRICKS) || s.isOf(Blocks.BRICK_STAIRS) || s.isOf(Blocks.BRICK_SLAB)
-                || s.isOf(Blocks.TERRACOTTA) || s.isOf(Blocks.HOPPER) || s.isOf(Blocks.ITEM_FRAME)
+                || s.isOf(Blocks.TERRACOTTA) || s.isOf(Blocks.HOPPER)
                 || s.isOf(Blocks.SCAFFOLDING) || s.isOf(Blocks.REDSTONE_WIRE) || s.isOf(Blocks.REPEATER)
                 || s.isOf(Blocks.COMPARATOR) || s.isOf(Blocks.LEVER) || s.isOf(Blocks.BELL)
                 || s.isOf(Blocks.CAMPFIRE) || s.isOf(Blocks.SMITHING_TABLE) || s.isOf(Blocks.LOOM)

@@ -30,6 +30,25 @@ A classificação estrutura × acabamento (`Blueprint.isTrim`) usa tags do jogo 
 Plantas: `PlanCatalogTest` (três ofertas distintas por semente, raridade crescente no custo em redstone, palavras
 Galactic determinísticas e estáveis, obra rara custa mais redstone, todo id com nome e dica).
 
+## Verificação sem o Minecraft (`tools/check_symbols.py`)
+O javac local não tem os jars do Minecraft, então "cannot find symbol" aparece para *toda* classe do jogo — e um
+**import que falta** se esconde exatamente aí. Foi o que deixou passar `SoundEvents` sem import e
+`List<Sign> = MineHazards.prepare(...)` (que devolve `Prep`). O script confere três coisas sem precisar compilar:
+
+1. **import faltando** — todo tipo com inicial maiúscula usado no arquivo tem de estar importado, declarado ali,
+   no mesmo pacote ou em `java.lang`;
+2. **tipo de retorno** — em `Alvo x = MinhaClasse.metodo(...)`, compara com o retorno declarado do método
+   (ignora encadeamento `.get(0)` e ternário, que mudam o tipo final);
+3. **número de argumentos** — nas chamadas `MinhaClasse.metodo(...)` com o que foi declarado (pula varargs).
+
+```
+python3 tools/check_symbols.py .     # 0 = limpo
+```
+
+O que ele **não** pega, e por isso o build do GitHub continua sendo a palavra final: constante de registro que não
+existe (`Blocks.ITEM_FRAME` — moldura é entidade, não bloco), assinatura de método do Minecraft que mudou, e
+qualquer erro de tipo que envolva só classes do jogo.
+
 ## Não coberto por testes automatizados
 A expansão por distância, a limpeza do terreno e a ordem da busca (`SitePlanner.evaluate`, `ClearSiteTask`,
 `GatherTask.nextArea`) também dependem do jogo e só têm verificação de sintaxe.
