@@ -1,8 +1,9 @@
 {
   "parent": "minecraft:block/cube_bottom_top",
   "textures": {
-    "top": "minecraft:block/cartography_table_top",
-    "side": "minecraft:block/cartography_table_side3",
-    "bottom": "minecraft:block/dark_oak_planks"
+    "top": "villageexpansion:block/planning_table_top",
+    "side": "villageexpansion:block/planning_table_side",
+    "bottom": "villageexpansion:block/planning_table_bottom",
+    "particle": "villageexpansion:block/planning_table_side"
   }
 }

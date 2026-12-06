@@ -145,4 +145,101 @@ final class SitePlanner {
         }
         return origin;
     }
+
+    /**
+     * Terreno de uma obra <em>encomendada</em>. Aqui o jogador escolhe o lugar e a altura, então o terreno não
+     * precisa estar plano: basta não ter desnível demais ({@link ModConfig#maxLevelDiff}) e não ter construção
+     * no caminho. Quem deixa o chão plano depois são os construtores.
+     *
+     * @return null se serve; caso contrário, o motivo da recusa, já em português.
+     */
+    static String commissionProblem(ServerWorld w, BlockPos center, Blueprint bp, Collection<Project> existing,
+                                    int levelY) {
+        int sx = bp.sizeX;
+        int sz = bp.sizeZ;
+        int ox = center.getX() - sx / 2;
+        int oz = center.getZ() - sz / 2;
+        int lowest = Integer.MAX_VALUE;
+        int highest = Integer.MIN_VALUE;
+        for (int x = ox - 1; x <= ox + sx; x++) {
+            for (int z = oz - 1; z <= oz + sz; z++) {
+                if (!loaded(w, x, z)) {
+                    return "esse pedaço do mundo ainda não carregou: chegue mais perto";
+                }
+                int g = surfaceY(w, x, z);
+                if (g == Integer.MIN_VALUE) {
+                    return "tem água ou vão aberto dentro da área da obra";
+                }
+                lowest = Math.min(lowest, g);
+                highest = Math.max(highest, g);
+            }
+        }
+        int max = ModConfig.maxLevelDiff;
+        if (highest - levelY > max || levelY - lowest > max) {
+            return "o terreno é acidentado demais aqui: mais de " + max
+                    + " blocos de desnível em relação à planta";
+        }
+        if (!clearOfBuildings(w, ox, oz, sx, sz, Math.max(levelY, highest), bp.sizeY)) {
+            return "tem construção no caminho dentro da área da obra";
+        }
+        BlockPos origin = new BlockPos(ox, levelY, oz);
+        if (ModConfig.protectPlayerBuilds
+                && PlacedBlocks.get(w).anyNear(origin.add(sx / 2, 0, sz / 2), Math.max(sx, sz) + 6)) {
+            return "tem construção de jogador aqui perto: escolha outro lugar";
+        }
+        int gap = ModConfig.minBuildingGap;
+        Project probe = new Project(java.util.UUID.randomUUID());
+        probe.origin = origin;
+        probe.sizeX = sx;
+        probe.sizeZ = sz;
+        for (Project o : existing) {
+            if (o.status == Project.Status.ABANDONED || o.kind == Project.Kind.PATH) {
+                continue;
+            }
+            if (probe.overlaps(o, gap)) {
+                return "muito perto de outra construção da vila (mínimo de " + gap + " blocos)";
+            }
+        }
+        return null;
+    }
+
+    /** Y do topo sólido da coluna, aceitando terreno irregular (sem exigir que esteja plano). */
+    private static int surfaceY(ServerWorld w, int x, int z) {
+        int top = w.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, x, z);
+        for (int y = top - 1; y >= top - 8; y--) {
+            BlockPos g = new BlockPos(x, y, z);
+            BlockState s = w.getBlockState(g);
+            if (!s.getFluidState().isEmpty()) {
+                return Integer.MIN_VALUE;
+            }
+            if (s.isSideSolidFullSquare(w, g, Direction.UP)) {
+                return y;
+            }
+        }
+        return Integer.MIN_VALUE;
+    }
+
+    /**
+     * Só procura construção: terra, pedra, areia e vegetação podem estar no caminho, porque o nivelamento
+     * tira ou põe o que for preciso.
+     */
+    private static boolean clearOfBuildings(ServerWorld w, int ox, int oz, int sx, int sz, int fromY, int sizeY) {
+        int top = Math.min(sizeY, 12);
+        for (int x = ox - 1; x <= ox + sx; x++) {
+            for (int z = oz - 1; z <= oz + sz; z++) {
+                for (int y = fromY + 1; y <= fromY + top; y++) {
+                    BlockPos at = new BlockPos(x, y, z);
+                    BlockState s = w.getBlockState(at);
+                    if (s.isAir() || s.isReplaceable() || s.isIn(BlockTags.LEAVES) || s.isIn(BlockTags.LOGS)
+                            || s.isIn(BlockTags.DIRT) || s.isIn(BlockTags.BASE_STONE_OVERWORLD)
+                            || s.isIn(BlockTags.SAND) || s.isIn(BlockTags.SNOW)
+                            || s.isOf(Blocks.GRAVEL) || s.isOf(Blocks.CLAY)) {
+                        continue;
+                    }
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
 }

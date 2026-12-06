@@ -1,1 +1,3 @@
-{ "parent": "villageexpansion:block/builders_table" }
+{
+  "parent": "villageexpansion:block/builders_table"
+}

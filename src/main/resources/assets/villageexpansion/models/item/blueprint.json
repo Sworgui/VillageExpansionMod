@@ -1,7 +1,6 @@
 {
   "parent": "minecraft:item/generated",
   "textures": {
-    "layer0": "minecraft:item/paper",
-    "layer1": "minecraft:item/map_filled_markings"
+    "layer0": "villageexpansion:item/blueprint"
   }
 }

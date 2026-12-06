@@ -400,6 +400,9 @@ public final class BuilderController {
         if ((p.kind == Project.Kind.HOUSE || p.kind == Project.Kind.JOB) && !p.cleared) {
             tasks.add(new ClearSiteTask());
         }
+        if (!p.levelBlock.isEmpty() && !p.leveled) {
+            tasks.add(new LevelSiteTask()); // obra encomendada: o chão fica plano antes da primeira parede
+        }
         goalText = switch (p.kind) {
             case BELL -> "sino da vila";
             case JOB -> "casa de profissão";
@@ -767,6 +770,8 @@ public final class BuilderController {
             return;
         }
         p.status = Project.Status.COMPLETED;
+        // obra pronta: o plano no chão some de vez, sem devolver o papel
+        SiteCommission.removePlan(world, p);
         if (ModConfig.ringBellOnFinish && (p.kind == Project.Kind.HOUSE || p.kind == Project.Kind.JOB)) {
             VillageRecord vr = data.village(p.villageId);
             BlockPos at = vr != null ? vr.center : p.origin;
@@ -1161,26 +1166,32 @@ public final class BuilderController {
     private final Map<String, Long> supplyBlockedUntil = new HashMap<>();
 
     private void planAcquire(String item, long now) {
-        lastPlanItem = item;
         int need = needOf(item);
-        int batch = Math.max(1, Math.min(64, need - available(item)));
+        acquireThen(item, Math.max(1, Math.min(64, need - available(item))), now, new PlaceTask());
+    }
+
+    /**
+     * Enfileira a busca de {@code item} e, no fim dela, a tarefa {@code next}. O baú da vila vem antes de
+     * procurar no mundo: o que o jogador deixou lá já está pronto.
+     */
+    private void acquireThen(String item, int batch, long now, Task next) {
+        lastPlanItem = item;
         VillageRecord vdep = villageFor();
         BlockPos depot = Depot.find(world, vdep);
         if (depot != null && Depot.count(world, depot, item) > 0) {
-            // o jogador (ou a própria vila) deixou isso no baú: buscar lá vem antes de procurar no mundo
             tasks.add(new DepotTask(item, batch, depot));
-            tasks.add(new PlaceTask());
+            tasks.add(next);
             return;
         }
         List<Task> ts = buildPlan(item, batch, false, now);
         if (ts == null) {
             // sem plano (ou plano vazio com material ainda faltando): marca e evita laço de replanejamento
             markInfeasible(item, planFailure);
-            tasks.add(new PlaceTask());
+            tasks.add(next);
             return;
         }
         tasks.addAll(ts);
-        tasks.add(new PlaceTask());
+        tasks.add(next);
     }
 
     /** O que a obra atual ainda precisa (item -> quantidade), para a mina não roubar material da casa. */
@@ -2105,6 +2116,196 @@ public final class BuilderController {
      * <p>Madeira é cortada por árvore inteira (de cima para baixo, subindo no tronco quando precisa), terra e areia
      * saem da cascalheira, e recursos de caverna sem afloramento por perto vêm da mina.
      */
+    /**
+     * Deixa o terreno plano na altura em que o Plano de Obra foi posto: corta o que sobra, enche o que falta.
+     * A terra cortada volta para o estoque como o próprio bloco, então o acabamento sai do mesmo material em
+     * que a planta foi posta — grama vira grama. Só quando falta é que ele vai procurar material na região.
+     */
+    final class LevelSiteTask extends Task {
+        private java.util.List<Terraform.Op> ops = java.util.List.of();
+        private Block cuttingBlock;
+        /** Marcado quando a passada mexeu num bloco de verdade (quebra instantânea), não só pulou célula. */
+        private boolean acted;
+        private int cursor;
+        private int passes;
+        private int skipped;
+        private MineSession cutting;
+        private long travelSince;
+        private long nextPlace;
+
+        @Override
+        BuilderState state() {
+            return BuilderState.GATHERING_RESOURCE;
+        }
+
+        @Override
+        void start() {
+            goalText = "nivelar o terreno da obra";
+            targetText = "terreno";
+            ops = Terraform.plan(world, project);
+        }
+
+        @Override
+        void abort() {
+            if (cutting != null) {
+                cutting.cleanup();
+            }
+        }
+
+        @Override
+        Result tick() {
+            if (project == null || bp == null) {
+                return Result.DONE;
+            }
+            long now = world.getTime();
+            setState(BuilderState.GATHERING_RESOURCE);
+            if (cutting != null) {
+                MineSession.Result r = cutting.tick();
+                targetText = "nivelando (" + (int) cutting.percent() + "%)";
+                if (r == MineSession.Result.RUNNING) {
+                    return Result.RUNNING;
+                }
+                BlockPos t = cutting.target;
+                Block cutBlock = cuttingBlock;
+                cutting.cleanup();
+                cutting = null;
+                if (r == MineSession.Result.DONE) {
+                    // terra movida, não criada: o bloco inteiro volta para o estoque
+                    String id = Terraform.itemId(cutBlock);
+                    if (id != null) {
+                        receive(id, 1);
+                    }
+                } else {
+                    skipped++;
+                }
+                return Result.RUNNING;
+            }
+            int budget = 0;
+            while (cursor < ops.size()) {
+                Terraform.Op op = ops.get(cursor);
+                BlockPos at = op.pos();
+                if (!world.getChunkManager().isChunkLoaded(at.getX() >> 4, at.getZ() >> 4)) {
+                    cursor++;
+                    continue;
+                }
+                Result r = op.fill() ? fill(at, now) : cut(at, now);
+                if (r != null) {
+                    return r;
+                }
+                // pular célula pronta é barato; quebrar bloco não: o orçamento separa os dois
+                budget += acted ? 100 : 1;
+                acted = false;
+                if (budget >= 400) {
+                    return Result.RUNNING; // nunca varre a obra inteira num tick só
+                }
+            }
+            // uma passada pode descobrir trabalho novo (barranco que desabou, areia que caiu)
+            ops = Terraform.plan(world, project);
+            cursor = 0;
+            if (!ops.isEmpty() && ++passes < 4) {
+                return Result.RUNNING;
+            }
+            project.leveled = true;
+            data.markDirty();
+            ModConfig.LOG.info("Terreno da obra {} nivelado em y={} ({} pontos deixados de lado)",
+                    project.id, project.origin.getY(), skipped);
+            progress();
+            return Result.DONE;
+        }
+
+        /** @return null para seguir para o próximo ponto no mesmo tick. */
+        private Result cut(BlockPos at, long now) {
+            BlockState s = world.getBlockState(at);
+            if (s.isAir() || !Terraform.movable(world, at, s)) {
+                cursor++;
+                return null;
+            }
+            double reach = ModConfig.buildReach;
+            if (v.getEyePos().squaredDistanceTo(Vec3d.ofCenter(at)) > reach * reach) {
+                cuttingBlock = s.getBlock();
+                cutting = new MineSession(BuilderController.this, at, s.getBlock(), false);
+                cursor++;
+                travelSince = 0;
+                return Result.RUNNING;
+            }
+            nav.clear();
+            if (s.getHardness(world, at) <= 0f) {
+                String id = Terraform.itemId(s.getBlock());
+                if (id != null) {
+                    receive(id, 1);
+                }
+                world.breakBlock(at, false, v);
+                acted = true;
+                cursor++;
+                progress();
+                return null;
+            }
+            cuttingBlock = s.getBlock();
+            cutting = new MineSession(BuilderController.this, at, s.getBlock(), false);
+            cursor++;
+            return Result.RUNNING;
+        }
+
+        private Result fill(BlockPos at, long now) {
+            BlockState s = world.getBlockState(at);
+            if (!s.isAir() && !s.isReplaceable()) {
+                cursor++;
+                return null;
+            }
+            String id = Terraform.fillChoice(BuilderController.this, project);
+            if (id == null) {
+                cursor++;
+                skipped++;
+                return null;
+            }
+            if (available(id) <= 0) {
+                // faltou terra: busca como qualquer outro material e volta para o nivelamento depois
+                int batch = Math.max(8, Math.min(64, ops.size() - cursor));
+                acquireThen(id, batch, now, new LevelSiteTask());
+                return Result.DONE;
+            }
+            double reach = ModConfig.buildReach;
+            if (v.getEyePos().squaredDistanceTo(Vec3d.ofCenter(at)) > reach * reach) {
+                BlockPos stand = Stand.find(world, v, at, reach, false, true, java.util.Set.of(), 3);
+                if (stand == null) {
+                    cursor++;
+                    skipped++;
+                    return null;
+                }
+                if (travelSince == 0) {
+                    travelSince = now;
+                }
+                nav.go(stand, 1.4, now);
+                if (now - travelSince > ModConfig.navTimeoutTicks) {
+                    travelSince = 0;
+                    cursor++;
+                    skipped++;
+                }
+                return Result.RUNNING;
+            }
+            travelSince = 0;
+            nav.clear();
+            if (now < nextPlace) {
+                return Result.RUNNING;
+            }
+            Block block = Terraform.byId(id);
+            BlockState put = block == null ? Terraform.surfaceBlock(project).getDefaultState()
+                    : block.getDefaultState();
+            if (!world.setBlockState(at, put, Block.NOTIFY_ALL)) {
+                cursor++;
+                skipped++;
+                return null;
+            }
+            consume(id, 1);
+            world.playSound(null, at, put.getSoundGroup().getPlaceSound(), SoundCategory.BLOCKS, 0.8f, 0.9f);
+            v.swingHand(Hand.MAIN_HAND);
+            nextPlace = now + 4;
+            cursor++;
+            progress();
+            return Result.RUNNING;
+        }
+    }
+
     final class GatherTask extends Task {
         final String item;
         final int count;
@@ -3627,6 +3828,10 @@ public final class BuilderController {
                 cur = BuilderState.PLACING_BLOCK;
                 targetText = shortId(Registries.BLOCK.getId(want.getBlock()).toString());
                 v.getLookControl().lookAt(Vec3d.ofCenter(pos));
+                if (world.getBlockState(pos).isOf(dev.villageexpansion.ModContent.BLUEPRINT_PLAN)) {
+                    // a obra passa por cima do próprio plano: tira o registro antes, senão isso cancelaria a obra
+                    SiteCommission.removePlan(world, project);
+                }
                 if (!world.setBlockState(pos, want, Block.NOTIFY_ALL)) {
                     bump(idx);
                     idx++;

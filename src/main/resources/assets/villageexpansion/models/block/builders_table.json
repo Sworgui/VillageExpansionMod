@@ -1,8 +1,12 @@
 {
-  "parent": "minecraft:block/cube_bottom_top",
+  "parent": "minecraft:block/cube",
   "textures": {
-    "top": "minecraft:block/crafting_table_top",
-    "side": "minecraft:block/crafting_table_side",
-    "bottom": "minecraft:block/oak_planks"
+    "down": "villageexpansion:block/builders_table_bottom",
+    "up": "villageexpansion:block/builders_table_top",
+    "north": "villageexpansion:block/builders_table_front",
+    "south": "villageexpansion:block/builders_table_side",
+    "east": "villageexpansion:block/builders_table_side",
+    "west": "villageexpansion:block/builders_table_side",
+    "particle": "villageexpansion:block/builders_table_side"
   }
 }

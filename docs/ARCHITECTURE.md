@@ -100,9 +100,12 @@ Sem `ScreenHandler`: as telas são **movidas por pacotes**, o que corta pela met
   e conclusão. Toda a regra de prioridade mora aqui, não no cliente.
 - `block/BuildersTable.onUse` → `ReportS2C`; `client/ReportScreen` desenha painel, ícones (`drawItem`), barra de
   progresso, rosto do encomendante e linhas de construtor expansíveis.
-- `block/PlanningTable` → `core/PlanCatalog` (puro: 14 plantas (`PlanCatalog.Entry`), raridade, custo em redstone, nome/dica e as
-  palavras Galactic determinísticas) → `client/PlanningScreen`; `pick` valida distância ≤ 8, consome papel +
-  redstone e devolve `item/BlueprintItem`.
+- `block/PlanningTable` abre um `ScreenHandler` de verdade (`screen/PlanningScreenHandler`), via
+  `SimpleNamedScreenHandlerFactory` — sem BlockEntity. Dois slots (`Items.PAPER`, `Items.REDSTONE`), as três
+  ofertas viajam como `PropertyDelegate` (índices no catálogo) e a escolha usa `onButtonClick`, o mesmo caminho
+  da mesa de encantamento. `core/PlanCatalog` (puro: 14 plantas em `PlanCatalog.Entry`, raridade, custo,
+  nome/dica e as palavras Galactic determinísticas) decide o que aparece; `client/PlanningScreen` é um
+  `HandledScreen` sobre `textures/gui/planning.png`.
 - `item/BlueprintItem` — guarda id e tamanho em `DataComponentTypes.CUSTOM_DATA`; só aceita face `UP`;
   `ai/SiteCommission` acha a vila, resolve a paleta do bioma, tenta a estrutura vanilla
   (`minecraft:village/<estilo>/houses/…`) com reserva em `HouseTemplates` e valida com `SitePlanner.evaluate`.
@@ -123,3 +126,27 @@ Sem `ScreenHandler`: as telas são **movidas por pacotes**, o que corta pela met
   usados), limpa os bits de "pronto" do que falta e reabre o projeto.
 - `world/BuilderSavedData` — cache de `projectsOf` por vila (invalidado por `bumpCache()` em `put`, lista devolvida
   imutável) e `pruneAbandoned()` chamado a cada 24000 ticks em `BuilderManager.onWorldTick`.
+
+## Plano no chão, cancelamento e nivelamento
+- `block/BlueprintPlanBlock` — bloco fino (1 pixel) com apoio obrigatório embaixo, como o tapete. **Sem
+  BlockEntity**: quem guarda "este plano é daquela obra" é `world/PlacedPlans` (`PersistentState`, posição →
+  id do projeto). Isso evita o `MapCodec` de `BlockWithEntity` e mantém o vínculo com o chunk descarregado.
+- O cancelamento sai de graça desse desenho: o mod **apaga o registro antes** de tirar o bloco (obra pronta, ou
+  a construção passando por cima daquela célula), então `onStateReplaced` só encontra projeto quando quem
+  quebrou foi alguém — e aí `SiteCommission.onPlanBroken` tira a obra da fila, solta o construtor
+  (`BuilderManager.release`) e devolve o papel se `Project.started()` for falso.
+- `SitePlanner.commissionProblem` valida as obras encomendadas: aceita terreno torto até
+  `ModConfig.maxLevelDiff`, só recusa construção no caminho, e devolve o motivo em português em vez de null.
+- `ai/Terraform` planeja o nivelamento (cortes acima do nível, enchimentos até ele) e
+  `BuilderController.LevelSiteTask` executa, entre a limpeza do terreno e a construção. O corte usa
+  `MineSession` com `wantDrops=false` e credita **o próprio bloco** no estoque: terra movida, não criada.
+  Faltando material, `acquireThen(item, lote, agora, new LevelSiteTask())` manda buscar e volta para o
+  nivelamento — o mesmo caminho do `planAcquire`, que agora é um caso particular dele.
+- Dois cuidados de desempenho aprendidos aqui: `Terraform.movable` consulta só `PlacedBlocks.isPlayerPlaced`
+  (hash), nunca `BuiltProtection.isBuilt`, que varre um cubo por chamada — a varredura cara acontece **uma
+  vez**, em `commissionProblem`; e o nivelamento tem orçamento por tick, onde pular célula pronta custa 1 e
+  quebrar bloco custa 100.
+- A profissão vem do caminho vanilla: o POI está em
+  `data/minecraft/tags/point_of_interest_type/acquirable_job_site.json`, então villager desempregado perto da
+  mesa vira Construtor sozinho. O número de fichas do POI é `ModConfig.buildersPerTable` — é isso que limita a
+  mesa a 3 construtores.

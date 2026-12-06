@@ -14,11 +14,8 @@
   "screen.villageexpansion.hint": "Clique numa obra para ver quem está nela",
   "screen.villageexpansion.requested_by": "Encomendado por %s",
   "screen.villageexpansion.planning": "Mesa de Planejamento",
-  "screen.villageexpansion.planning_cost": "Custa 1 papel e a redstone indicada",
-  "screen.villageexpansion.planning_empty": "Nada a planejar agora.",
+  "screen.villageexpansion.planning_cost": "Custa %s papel e %s de redstone",
   "screen.villageexpansion.trade_task": "Estava fazendo: %s",
-  "message.villageexpansion.plan_cost": "Falta papel ou redstone para esta planta.",
-  "message.villageexpansion.plan_done": "Planta de Obra: %s",
   "message.villageexpansion.plan_ground": "A planta só vai no chão.",
   "message.villageexpansion.plan_blank": "Este papel não tem obra gravada.",
   "message.villageexpansion.plan_placed": "Obra encomendada: %s. Os construtores vão assumir.",
@@ -49,5 +46,7 @@
   "hint.villageexpansion.toolsmith": "Bancada gasta de tanto uso...",
   "hint.villageexpansion.weaponsmith": "Pedra de amolar e fagulhas...",
   "hint.villageexpansion.library": "Cheiro de livro velho e tijolo...",
-  "hint.villageexpansion.temple": "Pedra antiga e silêncio..."
+  "hint.villageexpansion.temple": "Pedra antiga e silêncio...",
+  "screen.villageexpansion.planning_missing": "Falta material nos encaixes",
+  "block.villageexpansion.blueprint_plan": "Planta de Obra"
 }

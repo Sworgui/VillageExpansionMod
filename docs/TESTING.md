@@ -80,3 +80,11 @@ A proteção do que o jogador construiu (`world/PlacedBlocks`, `ai/BuiltProtecti
 depósito (`ai/Depot`) também só têm verificação de sintaxe. Teste manual sugerido: construa uma casa sua a 20
 blocos da vila e confirme que nada dela é coletado; quebre um bloco de uma casa pronta e veja a obra reabrir;
 tente comprar material e tirar do baú com uma obra pendente (deve estar vazio).
+
+O Plano de Obra no chão, o nivelamento e a tela com encaixes (`block/BlueprintPlanBlock`, `world/PlacedPlans`,
+`ai/Terraform`, `LevelSiteTask`, `screen/PlanningScreenHandler`, `client/PlanningScreen`) dependem do jogo e só
+têm verificação de sintaxe e de tipos próprios. Em jogo, vale conferir nesta ordem: a quadrícula verde virando
+vermelha ao mirar numa parede; a planta recusada num barranco (desnível acima de `maxLevelDiff`) **sem gastar o
+papel**; a plataforma saindo do mesmo bloco em que a planta foi posta; quebrar a planta antes de tudo (papel
+volta) e depois do nivelamento (papel some); a obra pronta levando a planta junto; e um villager sem profissão
+virando Construtor ao passar perto da mesa.

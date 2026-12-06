@@ -53,6 +53,12 @@ public final class Project {
     public boolean pathDone;
     /** O terreno da obra já foi limpo (árvores e vegetação retiradas, com os recursos aproveitados). */
     public boolean cleared;
+    /** Obra encomendada: o terreno já foi nivelado na altura do plano. */
+    public boolean leveled;
+    /** Bloco em que o Plano de Obra foi posto: o nivelamento usa esse mesmo bloco. Vazio = obra da vila. */
+    public String levelBlock = "";
+    /** Planta do catálogo que gerou esta obra (vazio = a vila decidiu sozinha). */
+    public String planId = "";
     /** Material trocado por um equivalente (ex.: red_sand -> sand) quando o original não existe na região. */
     public final java.util.Map<String, String> substitutes = new java.util.LinkedHashMap<>();
     /** Células do caminho (projetos PATH), em ordem; o BitSet done indexa esta lista. */
@@ -62,6 +68,14 @@ public final class Project {
 
     public Project(UUID id) {
         this.id = id;
+    }
+
+    /**
+     * A obra já saiu do papel: terreno mexido ou bloco posto. Um construtor ter <em>pegado</em> a obra não
+     * conta — enquanto nada no mundo mudou, quebrar o plano devolve o papel.
+     */
+    public boolean started() {
+        return leveled || cleared || !done.isEmpty();
     }
 
     public boolean active() {
@@ -116,6 +130,9 @@ public final class Project {
         }
         n.putBoolean("pathDone", pathDone);
         n.putBoolean("cleared", cleared);
+        n.putBoolean("leveled", leveled);
+        n.putString("levelBlock", levelBlock);
+        n.putString("planId", planId);
         NbtCompound subs = new NbtCompound();
         substitutes.forEach(subs::putString);
         n.put("subs", subs);
@@ -167,6 +184,9 @@ public final class Project {
         }
         p.pathDone = n.getBoolean("pathDone");
         p.cleared = n.getBoolean("cleared");
+        p.leveled = n.getBoolean("leveled");
+        p.levelBlock = n.getString("levelBlock");
+        p.planId = n.getString("planId");
         NbtCompound subs = n.getCompound("subs");
         for (String k : subs.getKeys()) {
             p.substitutes.put(k, subs.getString(k));

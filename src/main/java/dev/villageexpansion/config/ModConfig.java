@@ -73,6 +73,8 @@ public final class ModConfig {
     public static boolean jobHouses = true;
     /** Distância mínima entre uma obra nova e qualquer construção da vila (casas, sino, mina, cascalheira). */
     public static int minBuildingGap = 10;
+    /** Desnível máximo do terreno (em blocos) que uma obra encomendada aceita antes de recusar o lugar. */
+    public static int maxLevelDiff = 3;
     /** Usar pilar de terra para subir e descer (em vez de teletransporte) ao alcançar alto. */
     public static boolean pillarEnabled = true;
     /** Quebrar blocos naturais que atrapalham o caminho quando ele não consegue passar. */
@@ -124,6 +126,7 @@ public final class ModConfig {
         pathsEnabled = bool(p, "pathsEnabled", pathsEnabled);
         jobHouses = bool(p, "jobHouses", jobHouses);
         minBuildingGap = clamp(num(p, "minBuildingGap", minBuildingGap), 2, 48);
+        maxLevelDiff = clamp(num(p, "maxLevelDiff", maxLevelDiff), 0, 10);
         pillarEnabled = bool(p, "pillarEnabled", pillarEnabled);
         pathDigging = bool(p, "pathDigging", pathDigging);
         save(file);
@@ -167,6 +170,7 @@ public final class ModConfig {
         p.setProperty("pathsEnabled", String.valueOf(pathsEnabled));
         p.setProperty("jobHouses", String.valueOf(jobHouses));
         p.setProperty("minBuildingGap", String.valueOf(minBuildingGap));
+        p.setProperty("maxLevelDiff", String.valueOf(maxLevelDiff));
         p.setProperty("pillarEnabled", String.valueOf(pillarEnabled));
         p.setProperty("pathDigging", String.valueOf(pathDigging));
         try (Writer w = Files.newBufferedWriter(file)) {

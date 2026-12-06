@@ -122,6 +122,15 @@ public final class BuilderManager {
         return out;
     }
 
+    /** Faz quem estiver nesta obra largá-la (o plano foi quebrado). */
+    public static void release(ServerWorld w, UUID projectId) {
+        for (BuilderController c : controllers(w)) {
+            if (projectId.equals(c.projectId())) {
+                c.releaseProject();
+            }
+        }
+    }
+
     public static BuilderController controllerOf(UUID id) {
         return CONTROLLERS.get(id);
     }

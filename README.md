@@ -187,7 +187,9 @@ Clique com a mão vazia na Mesa do Construtor para abrir o **relatório** (só l
 - **clique numa obra** para abrir, logo abaixo dela, a lista dos construtores que trabalham nela e a tarefa atual
   de cada um ("Procurando: Oak Log (raio 46)", "Minerando", "Construindo"…). Clique de novo para fechar.
 
-Cada Mesa do Construtor sustenta no máximo **3 construtores** (`buildersPerTable`).
+Cada Mesa do Construtor sustenta no máximo **3 construtores** (`buildersPerTable`), e é um **local de
+trabalho de verdade**: villager sem profissão que passar perto vira Construtor sozinho, como acontece com a
+bigorna ou o tear.
 
 ### Comércio
 O construtor é um villager com profissão, então ele **negocia como qualquer outro** — e a tela de troca mostra,
@@ -206,21 +208,40 @@ bloco que ele estava procurando, a busca termina ali mesmo. Vale também para 64
 carvalho trocados por esmeralda nos dois sentidos.
 
 ### Mesa de Planejamento: encomendar uma construção
-Bloco novo (papel + redstone), interativo como a mesa de encantamentos:
+Bloco novo (papel + redstone), com a mesma tela da **Mesa de Encantamento**: um **encaixe para o papel** e
+outro **para a redstone** à esquerda, três ofertas à direita.
 
-- três opções sorteadas por posição, jogador e dia, escritas numa **língua ilegível** (a fonte Galactic do jogo),
-  com uma **dica embaixo** que fala do tipo e da raridade ("feito com blocos de tijolos…");
-- construções raras (prédios de profissão, igreja, templo) pedem **mais redstone**;
-- clique numa opção com papel + redstone no inventário: o papel vira uma **Planta de Construção** com o nome real
-  no tooltip (Igreja, Ferraria, Casa comum pequena…).
+- as três opções vêm escritas numa **língua ilegível** (a fonte Galactic do jogo), com uma **dica embaixo** que
+  fala do tipo e da raridade ("feito com blocos de tijolos…");
+- construções raras pedem **mais redstone** — nenhuma comum passa de 4, as incomuns ficam entre 7 e 10, as raras
+  de 12 a 18, e as três ofertas nunca se repetem;
+- passar o mouse mostra o custo e, se faltar material, por que a opção está apagada;
+- clicar gasta o papel e a redstone dos encaixes e entrega a **Planta de Obra**, com o nome real no tooltip
+  (Igreja, Ferraria, Casa comum pequena…). As ofertas são re-sorteadas a cada planta retirada.
 
-### Planta de Construção
-- Segurando a planta, o bloco que você está olhando ganha um **destaque X × Z** do tamanho real da construção —
-  verde no chão, vermelho em parede/teto. O destaque desaparece quando você não está mirando num bloco.
-- Ela só pode ser usada **no chão** ("A planta só vai no chão").
-- Ao usar, a obra entra na fila da vila mais próxima e aparece no relatório da Mesa do Construtor com o seu rosto
-  no canto. Se o terreno não servir (muito perto de outra construção, terreno irregular, sem vila por perto), a
-  planta não é gasta e o motivo aparece na tela.
+### Planta de Obra
+- Segurando a planta, o chão que você está mirando ganha uma **quadrícula X × Z** do tamanho da construção, uma
+  célula por bloco, rente ao chão — verde onde dá para pôr, vermelha em parede e teto. Some quando você não
+  está mirando em nada.
+- Usar a planta **gasta o papel** e deixa a folha no chão como um **bloco fino, igual a um tapete**: marca o
+  lugar da obra e mostra, no relatório, quem encomendou.
+- Pode ir em **qualquer chão**, mesmo torto: o limite é o desnível (`maxLevelDiff`, 3 blocos por padrão) em
+  relação à altura onde você a colocou. Se o lugar não servir (desnível demais, construção no caminho, muito
+  perto de outra obra, sem vila por perto), **a planta não é gasta** e o motivo aparece na tela.
+- **Quebrar a planta no chão cancela a obra** e a tira da fila. O papel volta se nada tiver sido feito ainda;
+  se o terreno já foi mexido ou um bloco já foi posto, o papel se perde. Quando a obra fica pronta, a planta
+  some junto, sem devolver nada.
+
+### Nivelamento do terreno
+Antes da primeira parede, os construtores **deixam o chão plano na altura em que a planta foi posta**: cortam o
+que passa, enchem o que falta e deixam uma plataforma com um bloco de margem em volta da casa.
+
+O acabamento sai **do mesmo bloco em que a planta foi posta** — planta na grama, plataforma de grama. Isso
+funciona porque a terra é **movida, não criada**: o que é cortado volta para o estoque como o próprio bloco
+(cortar um morro de grama devolve grama). Quando o corte não dá conta, o construtor vai buscar o material na
+região como faz com qualquer outro, e só se não houver mesmo é que usa o parente mais próximo (grama vira terra,
+arenito vira areia) em vez de deixar a obra parada. Água e lava não são aterradas: esses lugares já são
+recusados na hora de pôr a planta.
 
 ## A vila continua sem você
 - **Nada do jogador é matéria-prima** (`protectPlayerBuilds`): o mod anota os blocos que *você* colocou e nunca

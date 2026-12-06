@@ -1,9 +1,11 @@
 package dev.villageexpansion.client;
 
+import dev.villageexpansion.ModContent;
 import dev.villageexpansion.net.ModNet;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
+import net.minecraft.client.gui.screen.ingame.HandledScreens;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.screen.ingame.MerchantScreen;
 import net.minecraft.text.Text;
@@ -26,13 +28,10 @@ public final class VillageExpansionClient implements ClientModInitializer {
                 context.client().execute(() ->
                         context.client().setScreen(new ReportScreen(payload.lines()))));
 
-        ClientPlayNetworking.registerGlobalReceiver(ModNet.PlanOptionsS2C.ID, (payload, context) ->
-                context.client().execute(() ->
-                        context.client().setScreen(new PlanningScreen(payload.table(), payload.lines()))));
-
         ClientPlayNetworking.registerGlobalReceiver(ModNet.TaskHintS2C.ID, (payload, context) ->
                 context.client().execute(() -> tradeTask = payload.text()));
 
+        HandledScreens.register(ModContent.PLANNING_SCREEN, PlanningScreen::new);
         PlanHighlight.register();
 
         // uma linha embaixo da tela de troca dizendo o que o construtor estava fazendo

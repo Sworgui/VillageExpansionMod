@@ -1,114 +1,131 @@
 package dev.villageexpansion.client;
 
-import dev.villageexpansion.net.ModNet;
-import java.util.ArrayList;
-import java.util.List;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import dev.villageexpansion.ModContent;
+import dev.villageexpansion.core.PlanCatalog;
+import dev.villageexpansion.screen.PlanningScreenHandler;
 import net.minecraft.client.gui.DrawContext;
-import net.minecraft.client.gui.screen.Screen;
-import net.minecraft.item.ItemStack;
-import net.minecraft.item.Items;
+import net.minecraft.client.gui.screen.ingame.HandledScreen;
+import net.minecraft.entity.player.PlayerInventory;
 import net.minecraft.text.Style;
 import net.minecraft.text.Text;
+import net.minecraft.util.Formatting;
 import net.minecraft.util.Identifier;
-import net.minecraft.util.math.BlockPos;
 
 /**
- * Mesa de Planejamento. Como na mesa de encantamento, o que está escrito não se lê: um rabisco em alfabeto
- * galáctico e, embaixo, uma dica do tipo de obra. Só depois de pegar a planta é que se sabe o que saiu.
+ * Tela da Mesa de Planejamento, no layout da Mesa de Encantamento: os dois slots de material à esquerda e as
+ * três ofertas à direita, escritas na fonte galáctica. A dica embaixo é o único jeito de adivinhar o que vem.
  */
-public class PlanningScreen extends Screen {
-    private record Offer(String id, int redstone, String hintKey, String scribble, boolean affordable) {
-    }
+public class PlanningScreen extends HandledScreen<PlanningScreenHandler> {
+    private static final Identifier TEXTURE = ModContent.id("textures/gui/planning.png");
+    private static final Style GALACTIC = Style.EMPTY.withFont(Identifier.ofVanilla("alt"));
+    /** Posição das três linhas de oferta dentro do painel. */
+    private static final int ROW_X = 59;
+    private static final int ROW_Y = 14;
+    private static final int ROW_W = 109;
+    private static final int ROW_H = 18;
+    private static final int ROW_STEP = 19;
+    /** Linhas de estado guardadas na própria textura, fora do painel. */
+    private static final int V_HOVER = 186;
+    private static final int V_BLOCKED = 206;
 
-    private static final int W = 230;
-    private static final int H = 150;
-    private static final int ROW = 34;
-
-    private final BlockPos table;
-    private final List<Offer> offers = new ArrayList<>();
-
-    public PlanningScreen(BlockPos table, List<String> lines) {
-        super(Text.translatable("screen.villageexpansion.planning"));
-        this.table = table;
-        for (String line : lines) {
-            String[] f = line.split("\\|", -1);
-            if (f.length < 5) {
-                continue;
-            }
-            int cost;
-            try {
-                cost = Integer.parseInt(f[1].trim());
-            } catch (NumberFormatException e) {
-                cost = 0;
-            }
-            offers.add(new Offer(f[0], cost, f[2], f[3], "1".equals(f[4])));
-        }
-    }
-
-    private int left() {
-        return (this.width - W) / 2;
-    }
-
-    private int top() {
-        return (this.height - H) / 2;
+    public PlanningScreen(PlanningScreenHandler handler, PlayerInventory inventory, Text title) {
+        super(handler, inventory, title);
+        this.backgroundWidth = 176;
+        this.backgroundHeight = 166;
+        this.playerInventoryTitleY = this.backgroundHeight - 94;
     }
 
     @Override
-    public boolean shouldPause() {
-        return false;
+    protected void drawBackground(DrawContext ctx, float delta, int mouseX, int mouseY) {
+        int x = (width - backgroundWidth) / 2;
+        int y = (height - backgroundHeight) / 2;
+        ctx.drawTexture(TEXTURE, x, y, 0, 0, backgroundWidth, backgroundHeight);
+        for (int i = 0; i < 3; i++) {
+            int ry = y + ROW_Y + i * ROW_STEP;
+            boolean can = handler.affordable(i);
+            boolean over = inRow(mouseX, mouseY, x, ry);
+            if (!can) {
+                ctx.drawTexture(TEXTURE, x + ROW_X, ry, ROW_X, V_BLOCKED, ROW_W, ROW_H);
+            } else if (over) {
+                ctx.drawTexture(TEXTURE, x + ROW_X, ry, ROW_X, V_HOVER, ROW_W, ROW_H);
+            }
+        }
+    }
+
+    private boolean inRow(double mouseX, double mouseY, int panelX, int rowY) {
+        return mouseX >= panelX + ROW_X && mouseX < panelX + ROW_X + ROW_W
+                && mouseY >= rowY && mouseY < rowY + ROW_H;
+    }
+
+    @Override
+    public void render(DrawContext ctx, int mouseX, int mouseY, float delta) {
+        renderBackground(ctx, mouseX, mouseY, delta);
+        super.render(ctx, mouseX, mouseY, delta);
+        int x = (width - backgroundWidth) / 2;
+        int y = (height - backgroundHeight) / 2;
+        for (int i = 0; i < 3; i++) {
+            PlanCatalog.Entry plan = handler.offer(i);
+            if (plan == null) {
+                continue;
+            }
+            int ry = y + ROW_Y + i * ROW_STEP;
+            boolean can = handler.affordable(i);
+            int ink = can ? 0x685E4A : 0x908878;
+            ctx.drawText(textRenderer,
+                    Text.literal(PlanCatalog.galactic(plan.id(), i)).setStyle(GALACTIC),
+                    x + ROW_X + 4, ry + 2, ink, false);
+            ctx.drawText(textRenderer,
+                    Text.translatable(plan.hintKey()).formatted(can ? Formatting.DARK_GRAY : Formatting.GRAY),
+                    x + ROW_X + 4, ry + 11, ink, false);
+            String cost = String.valueOf(plan.redstone());
+            ctx.drawText(textRenderer, cost, x + ROW_X + ROW_W - 4 - textRenderer.getWidth(cost), ry + 6,
+                    can ? 0xA02020 : 0x8A6A6A, false);
+        }
+        drawMouseoverTooltip(ctx, mouseX, mouseY);
+        hintTooltip(ctx, mouseX, mouseY, x, y);
+    }
+
+    /** Passar o mouse numa oferta explica o custo e por que ela não pode ser escolhida. */
+    private void hintTooltip(DrawContext ctx, int mouseX, int mouseY, int x, int y) {
+        for (int i = 0; i < 3; i++) {
+            PlanCatalog.Entry plan = handler.offer(i);
+            int ry = y + ROW_Y + i * ROW_STEP;
+            if (plan == null || !inRow(mouseX, mouseY, x, ry)) {
+                continue;
+            }
+            java.util.List<Text> lines = new java.util.ArrayList<>();
+            lines.add(Text.translatable("screen.villageexpansion.planning_cost",
+                    PlanCatalog.paperCost(), plan.redstone()));
+            if (!handler.affordable(i)) {
+                lines.add(Text.translatable("screen.villageexpansion.planning_missing")
+                        .formatted(Formatting.RED));
+            }
+            ctx.drawTooltip(textRenderer, lines, mouseX, mouseY);
+            return;
+        }
     }
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
-        int x = left();
-        int y = top() + 28;
-        for (int i = 0; i < offers.size(); i++) {
-            if (mouseX >= x + 6 && mouseX <= x + W - 6 && mouseY >= y && mouseY <= y + ROW - 4) {
-                if (offers.get(i).affordable()) {
-                    ClientPlayNetworking.send(new ModNet.PlanPickC2S(table, i));
-                    this.close();
-                }
+        int x = (width - backgroundWidth) / 2;
+        int y = (height - backgroundHeight) / 2;
+        for (int i = 0; i < 3; i++) {
+            int ry = y + ROW_Y + i * ROW_STEP;
+            if (!inRow(mouseX, mouseY, x, ry) || !handler.affordable(i)) {
+                continue;
+            }
+            if (client != null && client.interactionManager != null) {
+                client.interactionManager.clickButton(handler.syncId, i);
                 return true;
             }
-            y += ROW;
         }
         return super.mouseClicked(mouseX, mouseY, button);
     }
 
     @Override
-    public void render(DrawContext ctx, int mouseX, int mouseY, float delta) {
-        super.render(ctx, mouseX, mouseY, delta);
-        int x = left();
-        int y = top();
-        ctx.fill(x, y, x + W, y + H, 0xE0101010);
-        ctx.fill(x, y, x + W, y + 1, 0xFF6A6A6A);
-        ctx.fill(x, y + H - 1, x + W, y + H, 0xFF6A6A6A);
-        ctx.fill(x, y, x + 1, y + H, 0xFF6A6A6A);
-        ctx.fill(x + W - 1, y, x + W, y + H, 0xFF6A6A6A);
-        ctx.drawText(this.textRenderer, this.title, x + 8, y + 8, 0xFFFFFF, false);
-        ctx.drawText(this.textRenderer, Text.translatable("screen.villageexpansion.planning_cost"),
-                x + 8, y + 18, 0x9A9A9A, false);
-
-        int row = y + 28;
-        Style galactic = Style.EMPTY.withFont(Identifier.ofVanilla("alt"));
-        for (Offer o : offers) {
-            boolean on = mouseX >= x + 6 && mouseX <= x + W - 6 && mouseY >= row && mouseY <= row + ROW - 4;
-            int bg = !o.affordable() ? 0x18FFFFFF : on ? 0x50FFFFFF : 0x28FFFFFF;
-            ctx.fill(x + 5, row, x + W - 5, row + ROW - 6, bg);
-            int color = o.affordable() ? 0xD8D8FF : 0x686868;
-            ctx.drawText(this.textRenderer, Text.literal(o.scribble()).setStyle(galactic),
-                    x + 10, row + 4, color, false);
-            ctx.drawText(this.textRenderer, Text.translatable(o.hintKey()),
-                    x + 10, row + 16, o.affordable() ? 0x9A9A9A : 0x5A5A5A, false);
-            ctx.drawItem(new ItemStack(Items.REDSTONE), x + W - 44, row + 6);
-            ctx.drawText(this.textRenderer, Text.literal("x" + o.redstone()),
-                    x + W - 26, row + 10, o.affordable() ? 0xFF8A8A : 0x7A4A4A, false);
-            row += ROW;
-        }
-        if (offers.isEmpty()) {
-            ctx.drawText(this.textRenderer, Text.translatable("screen.villageexpansion.planning_empty"),
-                    x + 8, y + 34, 0x9A9A9A, false);
-        }
+    protected void drawForeground(DrawContext ctx, int mouseX, int mouseY) {
+        ctx.drawText(textRenderer, title, titleX, titleY, 0x404040, false);
+        ctx.drawText(textRenderer, playerInventoryTitle, playerInventoryTitleX, playerInventoryTitleY,
+                0x404040, false);
     }
 }

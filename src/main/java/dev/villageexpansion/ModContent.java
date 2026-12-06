@@ -34,6 +34,9 @@ public final class ModContent {
     public static Block PLANNING_TABLE;
     public static Item PLANNING_TABLE_ITEM;
     public static Item BLUEPRINT;
+    public static Block BLUEPRINT_PLAN;
+    public static net.minecraft.screen.ScreenHandlerType<dev.villageexpansion.screen.PlanningScreenHandler>
+            PLANNING_SCREEN;
     public static RegistryKey<PointOfInterestType> BUILDER_POI;
     /** Pode ser null se a criação da profissão falhar (o mod então apenas não registra o construtor). */
     public static VillagerProfession BUILDER;
@@ -57,6 +60,14 @@ public final class ModContent {
                         AbstractBlock.Settings.copy(Blocks.CARTOGRAPHY_TABLE)));
         PLANNING_TABLE_ITEM = Registry.register(Registries.ITEM, planId,
                 new BlockItem(PLANNING_TABLE, new Item.Settings()));
+        Identifier planBlockId = id("blueprint_plan");
+        BLUEPRINT_PLAN = Registry.register(Registries.BLOCK, planBlockId,
+                new dev.villageexpansion.block.BlueprintPlanBlock(AbstractBlock.Settings.create()
+                        .strength(0.1f)
+                        .sounds(net.minecraft.sound.BlockSoundGroup.WOOL)
+                        .nonOpaque()
+                        .pistonBehavior(net.minecraft.block.piston.PistonBehavior.DESTROY)));
+
         Identifier blueprintId = id("blueprint");
         BLUEPRINT = Registry.register(Registries.ITEM, blueprintId,
                 new dev.villageexpansion.item.BlueprintItem(new Item.Settings().maxCount(16)));
@@ -64,6 +75,11 @@ public final class ModContent {
                 .register(entries -> entries.add(PLANNING_TABLE_ITEM));
         ItemGroupEvents.modifyEntriesEvent(ItemGroups.TOOLS)
                 .register(entries -> entries.add(BLUEPRINT));
+
+        PLANNING_SCREEN = Registry.register(Registries.SCREEN_HANDLER, id("planning"),
+                new net.minecraft.screen.ScreenHandlerType<>(
+                        dev.villageexpansion.screen.PlanningScreenHandler::new,
+                        net.minecraft.resource.featuretoggle.FeatureSet.empty()));
 
         Identifier builderId = id("builder");
         BUILDER_POI = RegistryKey.of(RegistryKeys.POINT_OF_INTEREST_TYPE, builderId);

@@ -107,6 +107,14 @@ public final class BuilderSavedData extends PersistentState {
     }
 
     /** Remove obras abandonadas antigas: elas não voltam e só incham o save. */
+    /** Tira a obra da fila de vez (plano quebrado pelo jogador). */
+    public void removeProject(UUID id) {
+        if (projects.remove(id) != null) {
+            bumpCache();
+            markDirty();
+        }
+    }
+
     public int pruneAbandoned() {
         int before = projects.size();
         projects.values().removeIf(p -> p.status == Project.Status.ABANDONED);
