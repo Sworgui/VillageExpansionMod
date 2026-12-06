@@ -3,6 +3,8 @@ package dev.villageexpansion.client;
 import dev.villageexpansion.ModContent;
 import dev.villageexpansion.core.PlanCatalog;
 import dev.villageexpansion.screen.PlanningScreenHandler;
+import java.util.ArrayList;
+import java.util.List;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.ingame.HandledScreen;
 import net.minecraft.entity.player.PlayerInventory;
@@ -12,90 +14,148 @@ import net.minecraft.util.Formatting;
 import net.minecraft.util.Identifier;
 
 /**
- * Tela da Mesa de Planejamento, no layout da Mesa de Encantamento: os dois slots de material à esquerda e as
- * três ofertas à direita, escritas na fonte galáctica. A dica embaixo é o único jeito de adivinhar o que vem.
+ * Tela da Mesa de Planejamento, no painel padrão do jogo (176×166) e com a mesma estrutura da Mesa de
+ * Encantamento: os encaixes à esquerda, três ofertas à direita em escrita ilegível.
+ *
+ * <p>O custo em redstone fica escrito na própria oferta, em vermelho. A tooltip traz só a dica do que é
+ * aquela construção.
  */
 public class PlanningScreen extends HandledScreen<PlanningScreenHandler> {
-    private static final Identifier TEXTURE = ModContent.id("textures/gui/planning.png");
+    private static final Identifier ICONS = ModContent.id("textures/gui/icons.png");
     private static final Style GALACTIC = Style.EMPTY.withFont(Identifier.ofVanilla("alt"));
-    /** Posição das três linhas de oferta dentro do painel. */
-    private static final int ROW_X = 59;
-    private static final int ROW_Y = 14;
-    private static final int ROW_W = 109;
+
+    private static final int PANEL_W = 176;
+    private static final int PANEL_H = 166;
+    /** Encaixes de papel e redstone (quadro de 18, item em +1). */
+    private static final int SLOT_A_X = 14;
+    private static final int SLOT_B_X = 34;
+    private static final int SLOT_Y = 46;
+    /** Ícone do plano, acima dos encaixes. */
+    private static final int ICON_X = 20;
+    private static final int ICON_Y = 18;
+    private static final int ICON = 26;
+    private static final int ICON_V = 16;
+    /** Linhas de oferta. */
+    private static final int ROW_X = 61;
+    private static final int ROW_Y = 15;
+    private static final int ROW_W = 106;
     private static final int ROW_H = 18;
     private static final int ROW_STEP = 19;
-    /** Linhas de estado guardadas na própria textura, fora do painel. */
-    private static final int V_HOVER = 186;
-    private static final int V_BLOCKED = 206;
+    private static final int PAD = 5;
+
+    private static final int INK = 0x3A3326;
+    private static final int COST = 0xB02424;
+    private static final int INK_OFF = 0x8A8070;
+    private static final int COST_OFF = 0xA06060;
 
     public PlanningScreen(PlanningScreenHandler handler, PlayerInventory inventory, Text title) {
         super(handler, inventory, title);
-        this.backgroundWidth = 176;
-        this.backgroundHeight = 166;
-        this.playerInventoryTitleY = this.backgroundHeight - 94;
+        this.backgroundWidth = PANEL_W;
+        this.backgroundHeight = PANEL_H;
+        this.playerInventoryTitleY = PANEL_H - 94;
+    }
+
+    private int rowY(int i) {
+        return (height - PANEL_H) / 2 + ROW_Y + i * ROW_STEP;
+    }
+
+    private boolean inRow(double mouseX, double mouseY, int i) {
+        int x = (width - PANEL_W) / 2 + ROW_X;
+        int y = rowY(i);
+        return mouseX >= x && mouseX < x + ROW_W && mouseY >= y && mouseY < y + ROW_H;
     }
 
     @Override
     protected void drawBackground(DrawContext ctx, float delta, int mouseX, int mouseY) {
-        int x = (width - backgroundWidth) / 2;
-        int y = (height - backgroundHeight) / 2;
-        ctx.drawTexture(TEXTURE, x, y, 0, 0, backgroundWidth, backgroundHeight);
+        int x = (width - PANEL_W) / 2;
+        int y = (height - PANEL_H) / 2;
+        Gui.panel(ctx, x, y, PANEL_W, PANEL_H);
+
+        boolean ready = handler.hasMaterials();
+        ctx.drawTexture(ICONS, x + ICON_X, y + ICON_Y, ready ? 0 : ICON, ICON_V, ICON, ICON);
+
+        Gui.sunken(ctx, x + SLOT_A_X, y + SLOT_Y, 18, 18, Gui.SLOT);
+        Gui.sunken(ctx, x + SLOT_B_X, y + SLOT_Y, 18, 18, Gui.SLOT);
+        if (handler.paperCount() <= 0) {
+            ctx.drawTexture(ICONS, x + SLOT_A_X + 1, y + SLOT_Y + 1, 0, 44, 16, 16);
+        }
+        if (handler.redstoneCount() <= 0) {
+            ctx.drawTexture(ICONS, x + SLOT_B_X + 1, y + SLOT_Y + 1, 16, 44, 16, 16);
+        }
+        for (int col = 0; col < 9; col++) {
+            for (int r = 0; r < 3; r++) {
+                Gui.sunken(ctx, x + 7 + col * 18, y + 83 + r * 18, 18, 18, Gui.SLOT);
+            }
+            Gui.sunken(ctx, x + 7 + col * 18, y + 141, 18, 18, Gui.SLOT);
+        }
+
         for (int i = 0; i < 3; i++) {
-            int ry = y + ROW_Y + i * ROW_STEP;
-            boolean can = handler.affordable(i);
-            boolean over = inRow(mouseX, mouseY, x, ry);
+            boolean can = ready && handler.affordable(i);
+            int ry = rowY(i);
             if (!can) {
-                ctx.drawTexture(TEXTURE, x + ROW_X, ry, ROW_X, V_BLOCKED, ROW_W, ROW_H);
-            } else if (over) {
-                ctx.drawTexture(TEXTURE, x + ROW_X, ry, ROW_X, V_HOVER, ROW_W, ROW_H);
+                Gui.sunken(ctx, x + ROW_X, ry, ROW_W, ROW_H, Gui.LIST_BG, Gui.LIST_LO, Gui.ROW_LO);
+            } else {
+                boolean over = inRow(mouseX, mouseY, i);
+                Gui.raised(ctx, x + ROW_X, ry, ROW_W, ROW_H,
+                        over ? Gui.ROW_HOVER : Gui.ROW, Gui.ROW_HI, Gui.ROW_LO);
             }
         }
-    }
-
-    private boolean inRow(double mouseX, double mouseY, int panelX, int rowY) {
-        return mouseX >= panelX + ROW_X && mouseX < panelX + ROW_X + ROW_W
-                && mouseY >= rowY && mouseY < rowY + ROW_H;
     }
 
     @Override
     public void render(DrawContext ctx, int mouseX, int mouseY, float delta) {
         renderBackground(ctx, mouseX, mouseY, delta);
         super.render(ctx, mouseX, mouseY, delta);
-        int x = (width - backgroundWidth) / 2;
-        int y = (height - backgroundHeight) / 2;
+        if (handler.hasMaterials()) {
+            drawOffers(ctx);
+        }
+        drawMouseoverTooltip(ctx, mouseX, mouseY);
+        offerTooltip(ctx, mouseX, mouseY);
+    }
+
+    private void drawOffers(DrawContext ctx) {
+        int x = (width - PANEL_W) / 2 + ROW_X;
         for (int i = 0; i < 3; i++) {
             PlanCatalog.Entry plan = handler.offer(i);
             if (plan == null) {
                 continue;
             }
-            int ry = y + ROW_Y + i * ROW_STEP;
             boolean can = handler.affordable(i);
-            int ink = can ? 0x685E4A : 0x908878;
-            ctx.drawText(textRenderer,
-                    Text.literal(PlanCatalog.galactic(plan.id(), i)).setStyle(GALACTIC),
-                    x + ROW_X + 4, ry + 2, ink, false);
-            ctx.drawText(textRenderer,
-                    Text.translatable(plan.hintKey()).formatted(can ? Formatting.DARK_GRAY : Formatting.GRAY),
-                    x + ROW_X + 4, ry + 11, ink, false);
+            int y = rowY(i) + (ROW_H - 8) / 2;
             String cost = String.valueOf(plan.redstone());
-            ctx.drawText(textRenderer, cost, x + ROW_X + ROW_W - 4 - textRenderer.getWidth(cost), ry + 6,
-                    can ? 0xA02020 : 0x8A6A6A, false);
+            int costW = textRenderer.getWidth(cost);
+            ctx.drawText(textRenderer, cost, x + ROW_W - PAD - costW, y, can ? COST : COST_OFF, false);
+            Text scribble = fit(PlanCatalog.galactic(plan.id(), i), ROW_W - PAD * 3 - costW);
+            ctx.drawText(textRenderer, scribble, x + PAD, y, can ? INK : INK_OFF, false);
         }
-        drawMouseoverTooltip(ctx, mouseX, mouseY);
-        hintTooltip(ctx, mouseX, mouseY, x, y);
     }
 
-    /** Passar o mouse numa oferta explica o custo e por que ela não pode ser escolhida. */
-    private void hintTooltip(DrawContext ctx, int mouseX, int mouseY, int x, int y) {
+    /**
+     * Encurta a escrita até caber. A medida é feita no texto já estilizado, porque a fonte galáctica tem
+     * larguras próprias — medir a string crua daria um número errado.
+     */
+    private Text fit(String raw, int room) {
+        String s = raw;
+        Text styled = Text.literal(s).setStyle(GALACTIC);
+        while (s.length() > 1 && textRenderer.getWidth(styled) > room) {
+            s = s.substring(0, s.length() - 1);
+            styled = Text.literal(s).setStyle(GALACTIC);
+        }
+        return styled;
+    }
+
+    /** Só a dica: o custo já está escrito na oferta. */
+    private void offerTooltip(DrawContext ctx, int mouseX, int mouseY) {
+        if (!handler.hasMaterials()) {
+            return;
+        }
         for (int i = 0; i < 3; i++) {
             PlanCatalog.Entry plan = handler.offer(i);
-            int ry = y + ROW_Y + i * ROW_STEP;
-            if (plan == null || !inRow(mouseX, mouseY, x, ry)) {
+            if (plan == null || !inRow(mouseX, mouseY, i)) {
                 continue;
             }
-            java.util.List<Text> lines = new java.util.ArrayList<>();
-            lines.add(Text.translatable("screen.villageexpansion.planning_cost",
-                    PlanCatalog.paperCost(), plan.redstone()));
+            List<Text> lines = new ArrayList<>();
+            lines.add(Text.translatable(plan.hintKey()));
             if (!handler.affordable(i)) {
                 lines.add(Text.translatable("screen.villageexpansion.planning_missing")
                         .formatted(Formatting.RED));
@@ -107,16 +167,13 @@ public class PlanningScreen extends HandledScreen<PlanningScreenHandler> {
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
-        int x = (width - backgroundWidth) / 2;
-        int y = (height - backgroundHeight) / 2;
-        for (int i = 0; i < 3; i++) {
-            int ry = y + ROW_Y + i * ROW_STEP;
-            if (!inRow(mouseX, mouseY, x, ry) || !handler.affordable(i)) {
-                continue;
-            }
-            if (client != null && client.interactionManager != null) {
-                client.interactionManager.clickButton(handler.syncId, i);
-                return true;
+        if (handler.hasMaterials()) {
+            for (int i = 0; i < 3; i++) {
+                if (inRow(mouseX, mouseY, i) && handler.affordable(i)
+                        && client != null && client.interactionManager != null) {
+                    client.interactionManager.clickButton(handler.syncId, i);
+                    return true;
+                }
             }
         }
         return super.mouseClicked(mouseX, mouseY, button);
@@ -124,8 +181,8 @@ public class PlanningScreen extends HandledScreen<PlanningScreenHandler> {
 
     @Override
     protected void drawForeground(DrawContext ctx, int mouseX, int mouseY) {
-        ctx.drawText(textRenderer, title, titleX, titleY, 0x404040, false);
+        ctx.drawText(textRenderer, title, titleX, titleY, Gui.TEXT, false);
         ctx.drawText(textRenderer, playerInventoryTitle, playerInventoryTitleX, playerInventoryTitleY,
-                0x404040, false);
+                Gui.TEXT, false);
     }
 }

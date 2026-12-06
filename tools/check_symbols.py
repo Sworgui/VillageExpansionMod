@@ -182,16 +182,23 @@ for f in FILES:
         known_n = arities[cls][meth]
         if -1 in known_n:
             continue
-        depth, k, args, cur = 1, m.end(), [], ''
+        # '<' e '>' só contam como genérico ('Map<K, V>'), nunca como comparação ('f.length > 2'):
+        # tratá-los sempre como parênteses faz a varredura parar no meio de um argumento.
+        depth, gen, k, args, cur = 1, 0, m.end(), [], ''
         while k < len(code) and depth > 0:
             ch = code[k]
-            if ch in '([{<':
+            if ch in '([{':
                 depth += 1
-            elif ch in ')]}>':
+            elif ch in ')]}':
                 depth -= 1
                 if depth == 0:
                     break
-            if ch == ',' and depth == 1:
+            elif ch == '<' and k > 0 and (code[k - 1].isalnum() or code[k - 1] == '>') \
+                    and k + 1 < len(code) and (code[k + 1].isupper() or code[k + 1] in '?>'):
+                gen += 1
+            elif ch == '>' and gen > 0:
+                gen -= 1
+            if ch == ',' and depth == 1 and gen == 0:
                 args.append(cur)
                 cur = ''
             else:

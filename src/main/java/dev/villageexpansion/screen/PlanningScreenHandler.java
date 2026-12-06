@@ -54,13 +54,13 @@ public class PlanningScreenHandler extends ScreenHandler {
         this.player = inventory.player;
         this.seed = player.getUuid().getLeastSignificantBits() ^ player.getWorld().getTime();
 
-        addSlot(new Slot(input, SLOT_PAPER, 15, 21) {
+        addSlot(new Slot(input, SLOT_PAPER, 15, 47) {
             @Override
             public boolean canInsert(ItemStack stack) {
                 return stack.isOf(Items.PAPER);
             }
         });
-        addSlot(new Slot(input, SLOT_REDSTONE, 15, 45) {
+        addSlot(new Slot(input, SLOT_REDSTONE, 35, 47) {
             @Override
             public boolean canInsert(ItemStack stack) {
                 return stack.isOf(Items.REDSTONE);
@@ -95,6 +95,11 @@ public class PlanningScreenHandler extends ScreenHandler {
 
     public int redstoneCount() {
         return input.getStack(SLOT_REDSTONE).getCount();
+    }
+
+    /** Sem papel e redstone nos encaixes não há lista nenhuma: a mesa fica apagada. */
+    public boolean hasMaterials() {
+        return paperCount() >= PlanCatalog.paperCost() && redstoneCount() > 0;
     }
 
     public boolean affordable(int i) {

@@ -16,11 +16,7 @@ import net.minecraft.text.Text;
  */
 public final class VillageExpansionClient implements ClientModInitializer {
     /** Tarefa do construtor com quem se está negociando (mandada pelo servidor durante a troca). */
-    private static String tradeTask = "";
-
-    public static String tradeTask() {
-        return tradeTask;
-    }
+    private static Text tradeTask;
 
     @Override
     public void onInitializeClient() {
@@ -29,7 +25,7 @@ public final class VillageExpansionClient implements ClientModInitializer {
                         context.client().setScreen(new ReportScreen(payload.lines()))));
 
         ClientPlayNetworking.registerGlobalReceiver(ModNet.TaskHintS2C.ID, (payload, context) ->
-                context.client().execute(() -> tradeTask = payload.text()));
+                context.client().execute(() -> tradeTask = TaskText.of(payload.state(), payload.detail())));
 
         HandledScreens.register(ModContent.PLANNING_SCREEN, PlanningScreen::new);
         PlanHighlight.register();
@@ -40,7 +36,7 @@ public final class VillageExpansionClient implements ClientModInitializer {
                 return;
             }
             ScreenEvents.afterRender(screen).register((s, ctx, mouseX, mouseY, delta) -> {
-                if (tradeTask.isEmpty()) {
+                if (tradeTask == null) {
                     return;
                 }
                 MinecraftClient mc = MinecraftClient.getInstance();
@@ -51,7 +47,7 @@ public final class VillageExpansionClient implements ClientModInitializer {
                 ctx.fill(x - 4, y - 3, x + tw + 4, y + 11, 0xC0101010);
                 ctx.drawText(mc.textRenderer, line, x, y, 0xC8C8C8, false);
             });
-            ScreenEvents.remove(screen).register(s -> tradeTask = "");
+            ScreenEvents.remove(screen).register(s -> tradeTask = null);
         });
     }
 }

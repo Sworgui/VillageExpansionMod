@@ -38,10 +38,12 @@ public final class ModNet {
     }
 
     /** Tarefa atual do construtor, mostrada embaixo da tela de troca. */
-    public record TaskHintS2C(String text) implements CustomPayload {
+    public record TaskHintS2C(String state, String detail) implements CustomPayload {
         public static final CustomPayload.Id<TaskHintS2C> ID = new CustomPayload.Id<>(id("task_hint"));
         public static final PacketCodec<RegistryByteBuf, TaskHintS2C> CODEC = PacketCodec.tuple(
-                PacketCodecs.STRING, TaskHintS2C::text, TaskHintS2C::new);
+                PacketCodecs.STRING, TaskHintS2C::state,
+                PacketCodecs.STRING, TaskHintS2C::detail,
+                TaskHintS2C::new);
 
         @Override
         public CustomPayload.Id<? extends CustomPayload> getId() {

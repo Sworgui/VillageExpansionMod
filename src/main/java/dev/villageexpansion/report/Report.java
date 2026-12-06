@@ -1,14 +1,17 @@
 package dev.villageexpansion.report;
 
-import dev.villageexpansion.ai.BuilderManager;
 import dev.villageexpansion.ai.BuilderController;
+import dev.villageexpansion.ai.BuilderManager;
+import dev.villageexpansion.core.MinePlan;
 import dev.villageexpansion.world.BuilderSavedData;
 import dev.villageexpansion.world.MineRecord;
 import dev.villageexpansion.world.Project;
 import dev.villageexpansion.world.VillageRecord;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.math.BlockPos;
@@ -16,13 +19,38 @@ import net.minecraft.util.math.BlockPos;
 /**
  * Monta o relatório que a Mesa do Construtor mostra. Vai como texto simples para o cliente:
  * <pre>
- * H|&lt;obras&gt;|&lt;construtores&gt;|&lt;mina: profundidade ou -&gt;   cabeçalho
- * P|&lt;item do ícone&gt;|&lt;título&gt;|&lt;situação&gt;|&lt;feito&gt;|&lt;total&gt;|&lt;quem pediu&gt;   uma obra
- * B|&lt;nome&gt;|&lt;o que está fazendo&gt;                                um construtor da obra acima
+ * H|&lt;obras em andamento&gt;|&lt;construtores&gt;
+ * M|&lt;tem mina 0/1&gt;|&lt;x&gt;|&lt;y&gt;|&lt;z&gt;|&lt;níveis&gt;|&lt;corredores&gt;|&lt;fundo&gt;|&lt;% escavado&gt;|&lt;entrada pronta 0/1&gt;
+ * P|&lt;item do ícone&gt;|&lt;chave do nome&gt;|&lt;chave da situação&gt;|&lt;feito&gt;|&lt;total&gt;|&lt;quem encomendou&gt;
+ * B|&lt;nome&gt;|&lt;estado&gt;|&lt;detalhe&gt;        um construtor da obra acima
  * </pre>
+ *
+ * <p>O que viaja são <b>chaves de tradução</b>, nunca frases prontas: a tela do jogador é que traduz, então o
+ * relatório sai no idioma de quem está olhando e não no do servidor. O detalhe do construtor pode ser o id de
+ * um item ({@code minecraft:oak_log}), e aí o cliente mostra o nome traduzido dele.
  */
 public final class Report {
     private Report() {
+    }
+
+    /** Palavra do modelo → bloco de profissão que representa a obra na lista. */
+    private static final Map<String, String> JOB_ICON = new LinkedHashMap<>();
+
+    static {
+        JOB_ICON.put("butcher", "minecraft:smoker");
+        JOB_ICON.put("fletcher", "minecraft:fletching_table");
+        JOB_ICON.put("shepherd", "minecraft:loom");
+        JOB_ICON.put("tannery", "minecraft:cauldron");
+        JOB_ICON.put("leather", "minecraft:cauldron");
+        JOB_ICON.put("mason", "minecraft:stonecutter");
+        JOB_ICON.put("cartographer", "minecraft:cartography_table");
+        JOB_ICON.put("armorer", "minecraft:blast_furnace");
+        JOB_ICON.put("toolsmith", "minecraft:smithing_table");
+        JOB_ICON.put("weaponsmith", "minecraft:grindstone");
+        JOB_ICON.put("library", "minecraft:lectern");
+        JOB_ICON.put("temple", "minecraft:brewing_stand");
+        JOB_ICON.put("farm", "minecraft:composter");
+        JOB_ICON.put("fisher", "minecraft:barrel");
     }
 
     private static String clean(String s) {
@@ -38,7 +66,25 @@ public final class Report {
         };
     }
 
+    /** A profissão da obra, pelo id da planta ou, na falta dele, por uma palavra do modelo. */
+    private static String job(Project p) {
+        if (p.planId != null && JOB_ICON.containsKey(p.planId)) {
+            return p.planId;
+        }
+        String tpl = p.templateId == null ? "" : p.templateId.toLowerCase(java.util.Locale.ROOT);
+        for (String key : JOB_ICON.keySet()) {
+            if (tpl.contains(key)) {
+                return key;
+            }
+        }
+        return null;
+    }
+
     private static String icon(Project p) {
+        String job = job(p);
+        if (job != null) {
+            return JOB_ICON.get(job);
+        }
         return switch (p.kind) {
             case HOUSE -> "minecraft:white_bed";
             case JOB -> "minecraft:smithing_table";
@@ -47,32 +93,37 @@ public final class Report {
         };
     }
 
-    private static String title(Project p) {
-        String base = switch (p.kind) {
-            case HOUSE -> "Casa";
-            case JOB -> "Prédio de profissão";
-            case BELL -> "Sino da vila";
-            default -> "Caminho";
-        };
-        String tpl = p.templateId == null ? "" : p.templateId;
-        int slash = tpl.lastIndexOf('/');
-        if (slash >= 0 && p.kind != Project.Kind.PATH) {
-            base = base + " (" + tpl.substring(slash + 1) + ")";
+    /**
+     * Chave do nome da obra. Nada de modelo aqui: o jogador quer saber que é uma casa de ferreiro, não qual
+     * das variantes do bioma saiu no sorteio.
+     */
+    private static String nameKey(Project p) {
+        if (p.planId != null && !p.planId.isEmpty()) {
+            return "plan.villageexpansion." + p.planId;
         }
-        return base;
+        String job = job(p);
+        if (job != null) {
+            return "plan.villageexpansion." + job;
+        }
+        return switch (p.kind) {
+            case HOUSE -> "work.villageexpansion.house";
+            case JOB -> "work.villageexpansion.job";
+            case BELL -> "work.villageexpansion.bell";
+            default -> "work.villageexpansion.path";
+        };
     }
 
-    private static String status(Project p, long now) {
+    private static String statusKey(Project p, long now) {
         if (p.status == Project.Status.COMPLETED) {
-            return "pronta";
+            return "status.villageexpansion.done";
         }
         if (now < p.cooldownUntil) {
-            return "aguardando material";
+            return "status.villageexpansion.waiting";
         }
         if (p.builder != null && now <= p.leaseUntil) {
-            return "em obra";
+            return "status.villageexpansion.building";
         }
-        return "na fila";
+        return "status.villageexpansion.queued";
     }
 
     /** Vila mais próxima de {@code at}, ou nulo se não houver nenhuma. */
@@ -89,13 +140,39 @@ public final class Report {
         return best;
     }
 
+    /** Linha da mina: o que a tooltip da picareta mostra. */
+    private static String mineLine(MineRecord mine) {
+        if (mine == null || mine.levels.isEmpty() || mine.status == MineRecord.Status.ABANDONED) {
+            return "M|0|0|0|0|0|0|0|0|0";
+        }
+        int corridors = 0;
+        int dug = 0;
+        int total = 0;
+        for (MineRecord.SegData s : mine.segs) {
+            if (s.dead) {
+                continue;
+            }
+            if (s.kind == MinePlan.Kind.CORRIDOR) {
+                corridors++;
+            }
+            dug += Math.min(s.done, s.len);
+            total += s.len;
+        }
+        int pct = total <= 0 ? 0 : (int) Math.round(100.0 * dug / total);
+        MineRecord.Level deep = mine.deepest();
+        return "M|1|" + mine.entrance.getX() + "|" + mine.entrance.getY() + "|" + mine.entrance.getZ()
+                + "|" + mine.levels.size() + "|" + corridors + "|" + (deep == null ? 0 : deep.hubY)
+                + "|" + pct + "|" + (mine.entranceDone ? 1 : 0);
+    }
+
     /** Relatório da vila mais próxima de {@code at}. */
     public static List<String> build(ServerWorld world, BlockPos at) {
         List<String> out = new ArrayList<>();
         BuilderSavedData data = BuilderSavedData.get(world);
         VillageRecord vil = nearest(data, at);
         if (vil == null) {
-            out.add("H|0|0|-");
+            out.add("H|0|0");
+            out.add("M|0|0|0|0|0|0|0|0|0");
             return out;
         }
         List<Project> projects = new ArrayList<>(data.projectsOf(vil.id));
@@ -105,28 +182,24 @@ public final class Report {
                 .thenComparingDouble(p -> p.origin.getSquaredDistance(vil.center)));
 
         List<BuilderController> builders = BuilderManager.controllers(world);
-        MineRecord mine = data.mineOf(vil.id);
-        String mineInfo = "-";
-        if (mine != null && !mine.levels.isEmpty()) {
-            mineInfo = "y " + mine.deepest().hubY + " / " + mine.segs.size() + " trechos";
-        }
         int active = 0;
         for (Project p : projects) {
             if (p.active()) {
                 active++;
             }
         }
-        out.add("H|" + active + "|" + builders.size() + "|" + clean(mineInfo));
+        out.add("H|" + active + "|" + builders.size());
+        out.add(mineLine(data.mineOf(vil.id)));
 
         long now = world.getTime();
         for (Project p : projects) {
             int total = Math.max(1, p.total());
-            out.add("P|" + icon(p) + "|" + clean(title(p)) + "|" + status(p, now) + "|"
+            out.add("P|" + icon(p) + "|" + nameKey(p) + "|" + statusKey(p, now) + "|"
                     + p.done.cardinality() + "|" + total + "|" + clean(p.requesterName));
             for (BuilderController c : builders) {
                 UUID pid = c.projectId();
                 if (pid != null && pid.equals(p.id)) {
-                    out.add("B|" + clean(c.builderName()) + "|" + clean(c.taskLine()));
+                    out.add("B|" + clean(c.builderName()) + "|" + c.taskState() + "|" + clean(c.taskDetail()));
                 }
             }
         }
@@ -135,10 +208,10 @@ public final class Report {
         for (BuilderController c : builders) {
             if (c.projectId() == null) {
                 if (!header) {
-                    out.add("P|minecraft:clock|Sem obra|ocioso|0|1|");
+                    out.add("P|minecraft:clock|work.villageexpansion.idle|status.villageexpansion.idle|0|1|");
                     header = true;
                 }
-                out.add("B|" + clean(c.builderName()) + "|" + clean(c.taskLine()));
+                out.add("B|" + clean(c.builderName()) + "|" + c.taskState() + "|" + clean(c.taskDetail()));
             }
         }
         return out;

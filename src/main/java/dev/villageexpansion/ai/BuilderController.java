@@ -1570,10 +1570,11 @@ public final class BuilderController {
             hintSent = "";
             return;
         }
-        String line = taskLine();
+        String line = taskState() + "\u0000" + taskDetail();
         if (!line.equals(hintSent)) {
             hintSent = line;
-            dev.villageexpansion.net.ModNet.send(sp, new dev.villageexpansion.net.ModNet.TaskHintS2C(line));
+            dev.villageexpansion.net.ModNet.send(sp,
+                    new dev.villageexpansion.net.ModNet.TaskHintS2C(taskState(), taskDetail()));
         }
     }
 
@@ -3920,77 +3921,56 @@ public final class BuilderController {
         return String.valueOf(id);
     }
 
+    /**
+     * Sufixo da chave de tradução de cada estado. O texto em si mora no arquivo de idioma, então a plaquinha
+     * do villager e o relatório saem no idioma de quem está lendo, não no do servidor.
+     */
+    private static String stateKey(BuilderState st) {
+        return switch (st) {
+            case IDLE -> "idle";
+            case PLANNING -> "planning";
+            case CHECKING_MATERIALS -> "checking_materials";
+            case SEARCHING_RESOURCE -> "searching";
+            case TRAVELING_TO_RESOURCE -> "traveling_resource";
+            case GATHERING_RESOURCE -> "gathering";
+            case RETURNING_TO_BASE -> "returning";
+            case CHECKING_TOOL -> "checking_tool";
+            case CRAFTING -> "crafting";
+            case USING_WORKSTATION -> "using_station";
+            case TRAVELING_TO_VILLAGER -> "traveling_villager";
+            case TRAVELING_TO_BUILD_SITE -> "traveling_site";
+            case PLACING_BLOCK -> "placing";
+            case RECOVERING -> "recovering";
+            case TRAVELING_TO_MINE -> "traveling_mine";
+            case DIGGING_MINE -> "digging_mine";
+            case EXITING_MINE -> "exiting_mine";
+            default -> "done";
+        };
+    }
+
+    /** O complemento que acompanha o estado: item, obra, motivo da espera. Pode ser o id de um item. */
+    private String detailFor() {
+        return switch (state) {
+            case IDLE -> waitReason;
+            case PLANNING, CRAFTING -> goalText;
+            case RECOVERING -> lastError;
+            case SEARCHING_RESOURCE, TRAVELING_TO_RESOURCE, GATHERING_RESOURCE, CHECKING_TOOL,
+                 USING_WORKSTATION, TRAVELING_TO_VILLAGER, PLACING_BLOCK, DIGGING_MINE -> targetText;
+            default -> "";
+        };
+    }
+
+    /** Estado atual, como sufixo de chave: é o que o relatório manda para o cliente traduzir. */
+    public String taskState() {
+        return stateKey(state);
+    }
+
+    public String taskDetail() {
+        return detailFor();
+    }
+
     private Text label() {
-        String pre;
-        String detail = "";
-        switch (state) {
-            case IDLE:
-                pre = "Aguardando: ";
-                detail = waitReason;
-                break;
-            case PLANNING:
-                pre = "Planejando: ";
-                detail = goalText;
-                break;
-            case CHECKING_MATERIALS:
-                pre = "Verificando materiais";
-                break;
-            case SEARCHING_RESOURCE:
-                pre = "Procurando: ";
-                detail = targetText;
-                break;
-            case TRAVELING_TO_RESOURCE:
-                pre = "Indo ao recurso: ";
-                detail = targetText;
-                break;
-            case GATHERING_RESOURCE:
-                pre = "Coletando: ";
-                detail = targetText;
-                break;
-            case RETURNING_TO_BASE:
-                pre = "Voltando à obra";
-                break;
-            case CHECKING_TOOL:
-                pre = "Equipando: ";
-                detail = targetText;
-                break;
-            case CRAFTING:
-                pre = "Fabricando: ";
-                detail = goalText;
-                break;
-            case USING_WORKSTATION:
-                pre = "Usando: ";
-                detail = targetText;
-                break;
-            case TRAVELING_TO_VILLAGER:
-                pre = "Indo ao villager: ";
-                detail = targetText;
-                break;
-            case TRAVELING_TO_BUILD_SITE:
-                pre = "Indo à obra";
-                break;
-            case PLACING_BLOCK:
-                pre = "Construindo: ";
-                detail = targetText;
-                break;
-            case RECOVERING:
-                pre = "Recuperando: ";
-                detail = lastError;
-                break;
-            case TRAVELING_TO_MINE:
-                pre = "Indo à mina";
-                break;
-            case DIGGING_MINE:
-                pre = "Escavando a mina: ";
-                detail = targetText;
-                break;
-            case EXITING_MINE:
-                pre = "Saindo da mina";
-                break;
-            default:
-                pre = "Concluído";
-        }
-        return Text.literal(pre).append(pretty(detail));
+        return Text.translatable("task.villageexpansion." + stateKey(state), pretty(detailFor()));
     }
 
     /** Troca cada id "namespace:caminho" do texto pelo nome traduzido do item ou bloco. */

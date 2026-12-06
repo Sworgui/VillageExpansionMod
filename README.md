@@ -176,16 +176,28 @@ não está por perto nem tem receita. Era isso que faltava no caso do *red sand*
 
 ## Interação com o jogador (v4)
 
-### Mesa do Construtor: relatório da vila
-Clique com a mão vazia na Mesa do Construtor para abrir o **relatório** (só leitura, não pausa o jogo):
+### Mesa do Construtor: o quadro de obras
+Clique com a mão vazia na Mesa do Construtor para abrir o **quadro de obras** (só leitura, não pausa o jogo):
 
-- uma linha de cabeçalho com obras pendentes, construtores e se a vila tem mina;
-- uma **lista de obras em ordem de prioridade** (casas primeiro, depois prédios de profissão, sino e caminhos;
-  dentro do mesmo tipo, as mais perto do centro da vila na frente; concluídas no fim), cada uma com o
-  **ícone representativo** da construção (tábua, bancada, bigorna, sino…), o nome, `colocados/total` e uma barra;
-- obras encomendadas por um jogador levam um **rosto no canto** — passe o mouse para ver "Encomendado por <nome>";
-- **clique numa obra** para abrir, logo abaixo dela, a lista dos construtores que trabalham nela e a tarefa atual
-  de cada um ("Procurando: Oak Log (raio 46)", "Minerando", "Construindo"…). Clique de novo para fechar.
+- no alto, quantas obras estão em andamento, quantos construtores a vila tem, e uma **picareta** que é a mina;
+- a **lista de obras em ordem de prioridade** (casas primeiro, depois prédios de profissão, sino e caminhos;
+  dentro do mesmo tipo, as mais perto do centro da vila na frente; concluídas no fim). Cada obra mostra só o
+  **nome** — não qual variante do modelo saiu no sorteio —, uma **barra de progresso com a porcentagem** se já
+  começou, ou a situação ("Ainda não começou", "Esperando material") se não;
+- o **ícone é o bloco da profissão** da obra: bigorna de ferreiro vira alto-forno, biblioteca vira estante de
+  livros, açougue vira defumador. Casas comuns levam a cama;
+- obras encomendadas por um jogador levam a **cabeça dele no canto direito** — passe o mouse para ver
+  "Encomendada por \<nome\>". Essa cabeça de jogador aparece **só** nessas;
+- **clique numa obra** para abrir, logo abaixo dela, `feito/total` com a situação e a lista de construtores: a
+  **cabeça do Construtor** e o que cada um está fazendo agora ("Crafting Oak Planks", "Going to the Mine").
+  Clique de novo para fechar. A lista rola quando não cabe.
+
+Passar o mouse na **picareta** abre a ficha da mina, com o título "Mina da vila": onde fica a entrada, quantos
+andares e corredores tem, qual o andar mais fundo e quanto já foi escavado. Se a vila ainda não cavou nenhuma,
+a ficha diz só **"Não existe ainda"**.
+
+Todo o texto do quadro sai no **idioma do jogador**, inclusive o que cada construtor está fazendo: o servidor
+manda chaves de tradução e nomes de item, nunca frases prontas.
 
 Cada Mesa do Construtor sustenta no máximo **3 construtores** (`buildersPerTable`), e é um **local de
 trabalho de verdade**: villager sem profissão que passar perto vira Construtor sozinho, como acontece com a
@@ -211,11 +223,14 @@ carvalho trocados por esmeralda nos dois sentidos.
 Bloco novo (papel + redstone), com a mesma tela da **Mesa de Encantamento**: um **encaixe para o papel** e
 outro **para a redstone** à esquerda, três ofertas à direita.
 
-- as três opções vêm escritas numa **língua ilegível** (a fonte Galactic do jogo), com uma **dica embaixo** que
-  fala do tipo e da raridade ("feito com blocos de tijolos…");
+- **com os encaixes vazios não há lista**: o ícone do plano no painel fica cinza e as três linhas ficam
+  apagadas, com as sombras de papel e redstone marcando onde vai cada material. Pondo os dois, o ícone acende
+  e as ofertas aparecem;
+- cada oferta é uma **língua ilegível** (a fonte Galactic do jogo) com o **custo em redstone escrito na própria
+  linha**, em vermelho. A **dica** do que é aquela construção ("feito com blocos de tijolos…") aparece na
+  tooltip ao passar o mouse;
 - construções raras pedem **mais redstone** — nenhuma comum passa de 4, as incomuns ficam entre 7 e 10, as raras
-  de 12 a 18, e as três ofertas nunca se repetem;
-- passar o mouse mostra o custo e, se faltar material, por que a opção está apagada;
+  de 12 a 18, e as três ofertas nunca se repetem. Sem redstone suficiente, a linha fica rebaixada e sem clique;
 - clicar gasta o papel e a redstone dos encaixes e entrega a **Planta de Obra**, com o nome real no tooltip
   (Igreja, Ferraria, Casa comum pequena…). As ofertas são re-sorteadas a cada planta retirada.
 

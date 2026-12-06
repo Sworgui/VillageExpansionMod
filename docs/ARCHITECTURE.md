@@ -96,16 +96,29 @@ Sem `ScreenHandler`: as telas são **movidas por pacotes**, o que corta pela met
 
 - `net/ModNet` — quatro payloads (`CustomPayload` + `PacketCodec`, registrados em `PayloadTypeRegistry`):
   `ReportS2C` (relatório), `PlanOptionsS2C` (3 ofertas), `PlanPickC2S` (escolha), `TaskHintS2C` (tarefa atual).
-- `report/Report` — monta o relatório num protocolo de linhas (`H|…`, `P|…`, `B|…`), ordenado por tipo, distância
-  e conclusão. Toda a regra de prioridade mora aqui, não no cliente.
-- `block/BuildersTable.onUse` → `ReportS2C`; `client/ReportScreen` desenha painel, ícones (`drawItem`), barra de
-  progresso, rosto do encomendante e linhas de construtor expansíveis.
+- `report/Report` — monta o quadro num protocolo de linhas (`H|…` cabeçalho, `M|…` mina, `P|…` obra, `B|…`
+  construtor), ordenado por tipo, distância e conclusão. Toda a regra de prioridade mora aqui, não no cliente.
+  O que viaja são **chaves de tradução** e ids de item, nunca frases prontas: quem traduz é a tela, então o
+  quadro sai no idioma de quem está olhando e não no do servidor. `client/TaskText` remonta a frase do
+  construtor a partir do estado e do complemento, trocando ids de item pelo nome traduzido.
+- `block/BuildersTable.onUse` → `ReportS2C`; `client/ReportScreen` desenha o painel de 280×200, ícones de item
+  com `drawItem`, barra de progresso, a cabeça do encomendante e as linhas de construtor que abrem ao clicar,
+  com recorte por `enableScissor` e barra de rolagem.
+- O ícone de cada obra é o **bloco da profissão** (`Report.JOB_ICON`), resolvido pelo id da planta ou, nas obras
+  que a vila decidiu sozinha, por uma palavra do modelo.
+- A cabeça do Construtor é um desenho de 16×16 assado na textura da tela, nas cores da textura de profissão
+  (`entity/villager/profession/builder.png`: capacete 232,176,32 e avental 138,90,43). Não é um render de
+  entidade: `InventoryScreen.drawEntity` dentro de uma lista com recorte e rolagem é frágil, e em 16 pixels o
+  resultado seria o mesmo desenho. A cabeça de jogador (`Items.PLAYER_HEAD` via `drawItem`) fica reservada para
+  indicar quem encomendou a obra.
 - `block/PlanningTable` abre um `ScreenHandler` de verdade (`screen/PlanningScreenHandler`), via
   `SimpleNamedScreenHandlerFactory` — sem BlockEntity. Dois slots (`Items.PAPER`, `Items.REDSTONE`), as três
   ofertas viajam como `PropertyDelegate` (índices no catálogo) e a escolha usa `onButtonClick`, o mesmo caminho
   da mesa de encantamento. `core/PlanCatalog` (puro: 14 plantas em `PlanCatalog.Entry`, raridade, custo,
   nome/dica e as palavras Galactic determinísticas) decide o que aparece; `client/PlanningScreen` é um
-  `HandledScreen` sobre `textures/gui/planning.png`.
+  `HandledScreen` no painel padrão de 176×166, com o inventário no lugar de sempre. Nada de texto vaza: a
+  escrita galáctica é medida **na própria fonte** (`getWidth(Text)`, não na string crua, que tem outras
+  larguras) e encurtada no espaço que sobra depois do custo; a dica vai para a tooltip, que o jogo dimensiona.
 - `item/BlueprintItem` — guarda id e tamanho em `DataComponentTypes.CUSTOM_DATA`; só aceita face `UP`;
   `ai/SiteCommission` acha a vila, resolve a paleta do bioma, tenta a estrutura vanilla
   (`minecraft:village/<estilo>/houses/…`) com reserva em `HouseTemplates` e valida com `SitePlanner.evaluate`.
@@ -150,3 +163,17 @@ Sem `ScreenHandler`: as telas são **movidas por pacotes**, o que corta pela met
   `data/minecraft/tags/point_of_interest_type/acquirable_job_site.json`, então villager desempregado perto da
   mesa vira Construtor sozinho. O número de fichas do POI é `ModConfig.buildersPerTable` — é isso que limita a
   mesa a 3 construtores.
+
+## Como as janelas são desenhadas
+As duas telas seguem 1:1 os desenhos do jogador, medidos pixel a pixel em cima das capturas: a Mesa de
+Planejamento é o painel padrão 176×166 com a estrutura da mesa de encantamento (encaixes em 15,47 e 35,47;
+três linhas em x=61, y=15/34/53, 106×18; inventário em 8,84 e 8,142), e a Mesa do Construtor é um painel de
+280×200 (contador em 144,7 42×20; botão da mina em 248,3 26×26; lista em 4,32 250×146 com linhas de 246×19 a
+cada 20; barra de rolagem em 259,32 15×146).
+
+`client/Gui` desenha painel, encaixe, linha, botão e barra de rolagem com retângulos nas cores do jogo, em vez
+de textura. O motivo é concreto: `drawTexture` na forma curta assume textura de 256×256, e o quadro de obras
+tem 280 de largura — usar a sobrecarga longa, que muda de assinatura entre versões, era risco à toa num ponto
+que o javac local não consegue conferir. Sobrou uma textura só, `gui/icons.png`, com o que não é retângulo: a
+cabeça do Construtor (16×16, nas cores da textura de profissão), o ícone do plano aceso e apagado (26×26) e as
+sombras de papel e redstone dos encaixes vazios.

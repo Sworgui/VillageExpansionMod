@@ -119,9 +119,10 @@ public final class PlanCatalog {
         String[] parts = {"ad", "ba", "co", "de", "en", "fa", "gi", "ho", "il", "ka", "lu", "me", "ni", "or",
                 "pa", "qu", "ra", "si", "ta", "um", "ve", "xa", "yl", "zo"};
         StringBuilder sb = new StringBuilder();
-        int words = 2 + r.nextInt(2);
+        // duas palavras curtas: assim a escrita cabe na linha da mesa sem precisar ser cortada
+        int words = 2;
         for (int w = 0; w < words; w++) {
-            int n = 2 + r.nextInt(3);
+            int n = 2 + r.nextInt(2);
             for (int i = 0; i < n; i++) {
                 sb.append(parts[r.nextInt(parts.length)]);
             }
